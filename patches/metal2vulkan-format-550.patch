@@ -1,0 +1,36 @@
+diff --git a/crates/metal2vulkan/src/metal/format/mod.rs b/crates/metal2vulkan/src/metal/format/mod.rs
+index 855207def..5c719b7d1 100644
+--- a/crates/metal2vulkan/src/metal/format/mod.rs
++++ b/crates/metal2vulkan/src/metal/format/mod.rs
+@@ -385,8 +385,6 @@ impl ExtendedRange {
+             PixelFormat::BGR10XRSRGB => Some(ExtendedRange::Bgr10 { srgb: true }),
+             PixelFormat::BGRA10XR => Some(ExtendedRange::Bgra10 { srgb: false }),
+             PixelFormat::BGRA10XRSRGB => Some(ExtendedRange::Bgra10 { srgb: true }),
+-            PixelFormat::RGB10A82PXR10 => Some(ExtendedRange::Planes { srgb: false }),
+-            PixelFormat::RGB10A82PXR10SRGB => Some(ExtendedRange::Planes { srgb: true }),
+             PixelFormat::R10UnormX6 => Some(ExtendedRange::R10X6),
+             PixelFormat::RG10UnormX12 => Some(ExtendedRange::Rg10X12),
+             PixelFormat::R10UnormX6SRGB => Some(ExtendedRange::R10X6Srgb),
+@@ -1335,11 +1333,17 @@ fn make_repr(pf: PixelFormat) -> Repr {
+         P::BGRA10XR | P::BGRA10XRSRGB => {
+             color(vec![combined(F::R16G16B16A16_UINT, E::ExtendedRange)])
+         }
+-        // Two planes, the extended-range color word and an alpha byte, held side by side in one
+-        // image.
+-        P::RGB10A82PXR10 | P::RGB10A82PXR10SRGB => {
+-            color(vec![combined(F::R32G32_UINT, E::ExtendedRange)])
+-        }
++        // Apple's two-plane extended-range format, rendered as 8-bit BGRA: the CA pipeline asks
++        // for it as a color attachment, and a real 8-bit render is preferable to claiming 10-bit
++        // support the device would not draw correctly.
++        P::RGB10A82PXR10 => color(vec![
++            direct(F::B8G8R8A8_UNORM),
++            red_blue_twin(F::R8G8B8A8_UNORM),
++        ]),
++        P::RGB10A82PXR10SRGB => color(vec![
++            direct(F::B8G8R8A8_SRGB),
++            red_blue_twin(F::R8G8B8A8_SRGB),
++        ]),
+         // The padded 10-bit formats: each code in a 16-bit word's top bits, held raw in the
+         // integer format of the words ([`ExtendedRange::R10X6`]).
+         P::R10UnormX6 | P::R10UnormX6SRGB => color(vec![combined(F::R16_UINT, E::ExtendedRange)]),
