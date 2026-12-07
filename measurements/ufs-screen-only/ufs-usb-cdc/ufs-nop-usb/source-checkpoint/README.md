@@ -10,7 +10,7 @@ External source baselines for the saved patches and board files:
 
 - UniXNU: `fdf81eaa832ce5c850d3c53c698407aa722a4653`
 - AdrenoMetal: `85832c3afdbc289f95b1939cd47ef8c33d87d0d5`
-- uefi-pipa: `1f6a1520f84c699a6f748e7b0b0ee72b79c7997b`
+- Mu-Silicium/uefi-pipa base: `1f6a1520f84c699a6f748e7b0b0ee72b79c7997b` (Elish overlay is maintained separately in [elish-uefi](https://github.com/elish-XNU/elish-uefi))
 - UniXNU-umi: `3eb7257` (wait probes and launchd service policy from its validated Hello configuration)
 
 The `run-owner-ui-service-policy` candidate keeps the same kernel and applies the `umi` policy to `db/com.apple.xpc.launchd/disabled.plist` on a copy of the 2 GiB RAM Data seed. The existing `disabled.migrated` marker and disabled `watchdogd` entry remain; the policy also suppresses `identityservicesd`, `locationd`, `CommCenter` and `bluetoothd`. Offline APFS and readback checks passed. On hardware, none of the four jobs appeared in the completed execution trace. Three wait samples still show `liveactivitiesd` waiting on CoreDuet and SpringBoard waiting on `lsd` in `LSCopyServerStore`. The 380- and 720-second frames show the Apple logo, and the trace contains no Setup or PreBoard exec.

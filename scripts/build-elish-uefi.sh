@@ -8,12 +8,12 @@
 # TODO(elish): fill the serial/product, the UEFI tree path and the log reader, then delete this note.
 #   - SERIAL:      ./scripts/build-elish-uefi.sh  (or export ELISH_SERIAL=...)
 #   - product:     fastboot getvar product   -> expect "elish"   (pipa checks "product: pipa")
-#   - uefi tree:   ../uefi-elish  (fork of xVanTuring/uefi-pipa, elishPkg)
+#   - uefi tree:   ../uefi-elish-base (pinned Mu-Silicium checkout with elish-uefi overlay applied)
 #   - log reader:  port scripts/read-pipa-log.py from xVanTuring/UniXNU-pipa
 set -u
 here=$(cd "$(dirname "$0")/.." && pwd)
 unixnu=$(cd "$here/../UniXNU" && pwd)
-uefi=${UNIXNU_UEFI:-$(cd "$here/../uefi-elish" && pwd)}
+uefi=${UNIXNU_UEFI:-$(cd "$here/../uefi-elish-base" && pwd)}
 serial=${ELISH_SERIAL:-}
 build=1
 [ "${1:-}" = --no-build ] && { build=0; shift; }

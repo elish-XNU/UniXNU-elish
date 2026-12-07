@@ -11,6 +11,6 @@ The experimental sources are published for review. The checkpoint records
 which hardware results were observed and which remain unverified; a successful
 build or boot must not be inferred from source presence alone.
 
-Some local UniXNU changes are preserved in `unixnu-local-changes.patch` for
-review against the pinned UniXNU checkout. This patch also records dirty
-submodule state and is not a self-contained vendor source bundle.
+UEFI board sources are maintained in the separate `elish-uefi` overlay
+repository. The pinned upstream checkout and vendor firmware inputs must be
+provided locally as described there.

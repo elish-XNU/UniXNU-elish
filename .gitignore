@@ -6,4 +6,7 @@ local.toml
 *.dtb
 __pycache__/
 *.py[cod]
+out/
+.cache/
+Build/
 *.adt

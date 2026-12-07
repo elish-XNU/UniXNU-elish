@@ -1,4 +1,15 @@
-# UniXNU-elish
+# UniXNU-elish (Beta v2)
+
+This repository is the device-source repository for Xiaomi Pad 5 Pro Wi-Fi
+(`elish`, SM8250-AC / Snapdragon 870). The first public snapshot is preserved
+as [`beta-v1`](https://github.com/elish-XNU/UniXNU-elish/tree/beta-v1); ongoing
+Beta v2 work continues on `main`.
+
+UEFI platform sources are maintained separately in
+[`elish-XNU/elish-uefi`](https://github.com/elish-XNU/elish-uefi). It is a
+platform overlay for a pinned Mu-Silicium checkout, not a full firmware source
+tree or a repository of extracted vendor binaries. See that repository's
+README and porting notes for setup.
 
 > **当前状态（2026-12-06）：小米平板 5 Pro Wi-Fi 已启动原厂 iPadOS 17.7.11（21H461）；触摸、按键和 Setup 跳过均已通过，界面进入主屏幕。GPU 只完成加速器注册与探测级提交，渲染仍主要走 CPU。**
 > 实验版本通过 `fastboot boot` 临时启动；仍需本地固件、构建工具和驱动输入，尚不能从干净克隆直接复现完整镜像。
@@ -32,8 +43,7 @@
 [UniXNU-pipa](https://github.com/xVanTuring/UniXNU-pipa)（小米平板 6，**同 SoC**，无实机准备的最小仓库）、
 [reAAAq/UniXNU-umi](https://github.com/reAAAq/UniXNU-umi)（小米 10，**同 SoC 且真机跑通**：UEFI 菜单→UFS 根卷→launchd→持久 Data）、
 [ht94911/UniXNU-cas](https://github.com/ht94911/UniXNU-cas)（小米 10 Ultra，SM8250，UEFI/菜单真机验证）。
-数值取证笔记：[../astide-notes.md](../astide-notes.md)；同 SoC 端口经验：[umi-cas-learnings.md](umi-cas-learnings.md)；
-路线图：[../porting-plan.md](../porting-plan.md)。
+同 SoC 端口经验：[umi-cas-learnings.md](umi-cas-learnings.md)。板级参数与一手来源保存在本仓库的配置注释和移植检查点中。
 
 ---
 
@@ -51,7 +61,7 @@
   `setup_ui` 由机主确认、`full_boot_readback_verified=true`、8 核在线），
   **且它把 SM8250 可用的 boot image 布局（header_version=1/4096/0x8000/0x1e00000）与 8 核 cpu_regs 直接公开了** ——
   这两项已被我们采用。
-- **elish 的一手材料比预想的多**（`../astide-notes.md` 全篇）：
+- **elish 的一手材料与测量记录保存在本仓库的移植检查点中**：
   - 内核/设备树：`AstideLabs/android_kernel_xiaomi_sm8250`（pin `4ae1f1e4c89c`）+ 上游 LineageOS 树；
     `elish-sm8250.dtsi`、`elish-pinctrl.dtsi`、`elish-sm8250-overlay.dts`（board-id `<46 0>`，elish 是 `<47 0>`）。
   - 触摸：**Novatek NT36523**（`CONFIG_TOUCHSCREEN_NT36523_HOSTDL_SPI=y`），SPI `qupv3_se4_spi`、CS 0、
@@ -69,7 +79,7 @@
 | 工作 | 离线（无平板） | 必须上机 |
 | --- | --- | --- |
 | 环境准备、克隆仓库、跑 QEMU 参考 | ✅ | |
-| UEFI 平台包（`elishPkg` 的 DSC/FDF/ACPI）骨架 | ✅（照 pipaPkg 改） | 需实机验证 |
+| UEFI 平台包（`elishPkg` 的 DSC/FDF/ACPI）骨架 | ✅（独立仓库） | 需实机验证 |
 | `board.toml` 数值（splash 0x9c000000、面板几何、触摸 SPI/IRQ、board-id/msm-id、bootimg 布局、6 个 IPSW pin、8 核 cpu_regs） | ✅ **本次已填** | |
 | `[kernel] archives` / 四阶段 defconfig / preflight 脚本 | ✅ **本次已填** | |
 | `[userdata] first/last_lba`、`[payload] dram_size`、实际面板变体、UFS 实测 gear、`fastboot getvar` | ❌ | ✅ `sgdisk -p`、`/proc/iomem`、dtbo、getevent… |
@@ -139,7 +149,7 @@
 
 **按 pin 解析的具体步骤**（官方 resolution order：`docs/zh/porting/device-repository.md:23,273`）：
 
-1. 写 `source-lock.json`（照 umi 的格式：UniXNU / uefi-elish / Mu-Silicium base / UniXNU-sheng 四个 SHA）
+1. 写 `source-lock.json`（照 umi 的格式：UniXNU / elish-uefi overlay / Mu-Silicium base / UniXNU-sheng 四个 SHA）
    并用 `unixnu.lock` 固定依赖源；**不要用最新 upstream main**（main 的 686 个路径里已无
    `build-arm-driver.py`/`build-link-stubs.py`/`build-platform-power.py`）。
 2. 建树：`./unixnu defconfig elish_defconfig -D ../UniXNU-elish` → 设备仓库同名模块以符号链接进入
@@ -187,12 +197,12 @@ git clone https://github.com/xVanTuring/UniXNU-qemu        # 无硬件参照
 git clone https://github.com/reAAAq/UniXNU-umi             # 同 SoC 真机参照（只读）
 git clone https://github.com/ht94911/UniXNU-cas            # EFI-only 参照（只读）
 # 本骨架改名后放在 UniXNU 旁边：../UniXNU-elish
-# UEFI：复制 uefi-pipa 为 uefi-elish，再改 elishPkg
+# UEFI：按 elish-uefi 仓库 README 检出固定版本并应用 Elish 平台覆盖层
 
 # 2. 离线自检（不需要平板，先跑这一步）
 python3 scripts/check-elish.py                      # 期望：0 error / 2 TODO
 python3 scripts/check-elish.py --tree <build-tree>  # 期望：9 条 archives 全部能在树里找到构建器
-python3 scripts/check-elish.py --uefi ../uefi-elish # elishPkg + 六补丁清单
+python3 scripts/check-elish.py --uefi ../uefi-elish-base # elishPkg + 六补丁清单；需先应用 elish-uefi overlay
 
 # 3. 离线：先让通用部分在 QEMU 上跑通
 cd UniXNU && ./unixnu defconfig qemu_defconfig -D ../UniXNU-qemu
@@ -207,10 +217,10 @@ python3 out/qemu/tree/scripts/run-qemu.py --display cocoa
 ./unixnu ipsw fetch -D ../UniXNU-elish
 ./unixnu build kernel -D ../UniXNU-elish
 ./unixnu build package -D ../UniXNU-elish
-UNIXNU_UEFI=../uefi-elish ./unixnu build firmware -D ../UniXNU-elish
+UNIXNU_UEFI=../uefi-elish-base ./unixnu build firmware -D ../UniXNU-elish
 ./unixnu build payload -D ../UniXNU-elish \
   --unique-chip-id "$(cat .cache/platform-seed)" --trust-cache <bundle> --data-ramdisk <seed>
-./unixnu bootimg -D ../UniXNU-elish --uefi ../uefi-elish --dtb <elish.dtb>
+./unixnu bootimg -D ../UniXNU-elish --uefi ../uefi-elish-base --dtb <elish.dtb>
 # 阶段 2/3/4：把 board.toml 的 [kernel] defconfig 换成对应文件（或 --defconfig），
 #            并把该阶段新开的归档构建器加进 [kernel] archives。
 ```
@@ -228,7 +238,7 @@ UNIXNU_UEFI=../uefi-elish ./unixnu build firmware -D ../UniXNU-elish
 ## 8. 许可
 
 BSD-2-Clause-Patent（与 UniXNU / UniXNU-sheng 一致）。骨架由 task-7 生成，task-16 升级为 pre-dump 完成态；
-数值来源见 `../astide-notes.md`、`../uefi-prereq.md` 与本仓库内注释。
+数值来源见本仓库内注释、配置和移植检查点。
 
 ## 7. 上机工具（`tools/`）
 

@@ -1,10 +1,10 @@
 # elish（小米平板 5 Pro 5G, SM8250-AC）的板级描述，由 unixnu 构建驱动读取。
 #
 # 状态（task-16，2026-10-23）：**pre-dump 完成态**。
-#   - 凡能从一手公开材料确定的数值，已直接填入并在注释里给出 `文件:行` 来源。
+#   - 凡能从一手公开材料确定的数值，已直接填入并在注释里给出来源。
 #   - 只有真正必须上机测量的数值保留 `# TODO(elish): <命令>`，且**不填任何猜测值**。
-#   - 已填来源分四级：`astide`=AstideLabs/android_kernel_xiaomi_sm8250 @4ae1f1e（见
-#     ../astide-notes.md）；`umi`=reAAAq/UniXNU-umi（小米 10，**同 SoC 真机跑通**的端口）；
+#   - 已填来源分四级：`astide`=AstideLabs/android_kernel_xiaomi_sm8250 @4ae1f1e；
+#     `umi`=reAAAq/UniXNU-umi（小米 10，**同 SoC 真机跑通**的端口）；
 #     `pipa`=xVanTuring/UniXNU-pipa（小米平板 6，同 SoC，无实机准备态）；`sheng`=UniXNU-sheng（SM8550 样例）。
 #   - 交叉核对与不可照抄项见 `umi-cas-learnings.md`，分阶段 defconfig 见 `configs/`。
 
@@ -86,7 +86,7 @@ defconfig = "elish_ufs_defconfig"    # 阶段 2（UFS）；阶段 1 为 elish_de
 #   sheng / umi 的对应物改了名字（build-sheng-platform-power.py / build-umi-arm-driver.py），不可直接引用。
 #
 # 按 pin 解析（官方 resolution order：docs/zh/porting/device-repository.md:23,273）—— 具体操作步骤：
-#   1. 先用 source-lock.json（照 umi 的格式：UniXNU / uefi-elish / Mu-Silicium base / UniXNU-sheng 四个 SHA）
+#   1. 先用 source-lock.json（照 umi 的格式：UniXNU / elish-uefi overlay / Mu-Silicium base / UniXNU-sheng 四个 SHA）
 #      与 unixnu.lock 把 checkout 钉死；**不要用最新 upstream main**（见下）。
 #   2. 建树：`./unixnu defconfig elish_defconfig -D ../UniXNU-elish`。设备仓库的同名模块以符号链接进入
 #      `out/elish/tree/`，且**设备仓库覆盖基础仓库**（device-repository.md:23）；`unixnu status` 会标记
@@ -159,7 +159,7 @@ roots = [
 
 # 固件 = Mu-Silicium 的 elish 端口。**上游没有 elish（也没有 elish）**：Mu-Silicium 的 86 个 Resources/Configs
 # 里该家族只有 alioth / kebab / pipa；Status.md 的 SM8250 章节 6 台设备也没有 elish。
-# 因此 elishPkg 必须新建 —— 做法：复制 uefi-pipa 的 pipaPkg 为 elishPkg（同 SoC），再按实机校正。
+# 因此需要独立的 elishPkg 平台覆盖层；维护于 elish-XNU/elish-uefi，并按实机校正。
 #
 # DXE 补丁清单（6 条 = Mu-Silicium 上游 5 条 + UniXNU 必需 1 条）：
 #   1. Resources/MuPatches/AsmMacroLib.patch          ← Mu-Silicium 上游固定集
@@ -175,7 +175,7 @@ roots = [
 #   —— 它们是**可选**：Mac-Bash3 是 macOS 自带 bash3 的构建脚本兼容，Trace 两只是日志。elish 首版不引入。
 #   check-elish.py 会核对上游 5 条 + Gic-Spurious 是否都在 checkout 里。
 [firmware]
-config = "elish"                     # TODO(elish): 新建 Resources/Configs/elish.toml（照 pipa.toml）
+config = "elish"                     # 配置文件由独立仓库 elish-uefi 提供
 dsc = "Platforms/Xiaomi/elishPkg/elish.dsc"
 fd = "Build/elishPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
 preflight = ["scripts/check-elish.py"]

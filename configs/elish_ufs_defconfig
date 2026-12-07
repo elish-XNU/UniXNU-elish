@@ -7,7 +7,7 @@
 #       IRQ GIC_SPI 265 (LEVEL_HIGH)、2 lane/方向、ref clk 19.2 MHz、core clk 37.5–300 MHz；
 #       PHY = QMP **v4**（`qcom,ufs-phy-qmp-v4`）；供电 rail：vdda-phy=pm8150_l5、vdda-pll=pm8150_l9、
 #       vcc=pm8150_l17、vccq=pm8150_l6、vccq2=pm8150_s4、vdd-hba=ufs_phy_gdsc。
-#       以上全部来源：../astide-notes.md §4（astide kona.dtsi:3031-3128 / kona-mtp.dtsi:65-95）。
+#       以上全部来源：astide kona.dtsi:3031-3128 / kona-mtp.dtsi:65-95。
 #   - SMMU 侧：SM8250 是 4 KiB 页表宿主，`kits/ArmSmmu4K` 是通用套件；先用探针模式确认，再决定是否常开。
 # 期望验收（官方 bring-up 阶段 3–4）：
 #   - UniXNU 日志报告块设备与负载卷可见；DarwinBoot 校验内核/ADT/trust cache 后退出 boot services；

@@ -303,14 +303,17 @@ def main():
         if not config.exists():
             errors.append('Resources/Configs/elish.toml is missing (upstream Mu-Silicium has no elish config)')
         if not platform.exists():
-            errors.append('Platforms/Xiaomi/elishPkg is missing (fork pipaPkg; same SoC)')
+            errors.append('Platforms/Xiaomi/elishPkg is missing (apply the elish-uefi overlay to this Mu-Silicium checkout)')
         else:
             dsc = next(platform.glob('*.dsc'), None)
             if dsc is None:
                 errors.append(f'{platform} has no .dsc')
             else:
                 dsc_text = dsc.read_text()
-                for wanted in ('UniXNUPkg', 'DarwinBoot', 'ShengBootMemoryDxe'):
+                dxe_include = platform / 'Include/DXE.inc'
+                if dxe_include.is_file():
+                    dsc_text += dxe_include.read_text()
+                for wanted in ('UniXNUPkg', 'DarwinBoot', 'UniXNURamDiskDxe'):
                     if wanted not in dsc_text:
                         errors.append(f'{dsc.name} does not list {wanted}')
             if next(platform.glob('*.fdf'), None) is None:
@@ -326,7 +329,8 @@ def main():
         notes.append('MemoryMapLib descriptor and DTB splash checks are NOT implemented '
                      '(port them from xVanTuring/UniXNU-pipa scripts/check-pipa.py)')
     else:
-        notes.append('run with --uefi <checkout> for the elishPkg + six-patch checks, '
+        notes.append('run with --uefi <Mu-Silicium checkout with the elish-uefi overlay applied> '
+                     'for the elishPkg + six-patch checks, '
                      'and --tree <build-tree> for the archives resolution check')
 
     # 6. boot image -------------------------------------------------------------

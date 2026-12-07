@@ -303,7 +303,7 @@ def main():
         if not config.exists():
             errors.append('Resources/Configs/elish.toml is missing (upstream Mu-Silicium has no elish config)')
         if not platform.exists():
-            errors.append('Platforms/Xiaomi/elishPkg is missing (fork pipaPkg; same SoC)')
+            errors.append('Platforms/Xiaomi/elishPkg is missing (apply the elish-uefi overlay to this Mu-Silicium checkout)')
         else:
             dsc = next(platform.glob('*.dsc'), None)
             if dsc is None:

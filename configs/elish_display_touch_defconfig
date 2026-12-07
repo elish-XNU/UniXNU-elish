@@ -5,7 +5,7 @@
 #   - 显示：选定"继承 ABL 帧缓冲"路线（pipa 的做法：`USE_CUSTOM_DISPLAY_DRIVER = 0` + SimpleFbDxe 在 ABL 留下的
 #     framebuffer 上发布 GOP），并把 splash 保留区写进 boot DTB —— 本仓库 board.toml 已按
 #     astide kona.dtsi:508-511 填好 `0x9c000000 + 0x2300000`；
-#   - 触摸：把 Novatek **NT36523** 接上。已知硬件事实（../astide-notes.md §1）：
+#   - 触摸：把 Novatek **NT36523** 接上。已知硬件事实见移植检查点与设备树来源：
 #       SPI `qupv3_se4_spi`、CS 0、spi-max-frequency 19.2 MHz、IRQ `tlmm 39`、
 #       `swrst-n8-addr = 0x03F0FE`、`spi-rd-fast-addr = 0x03F310`、**无 reset GPIO**（DTS 里被注释）、
 #       固件名 `novatek_nt36523_k81_fw01.bin`（缺失时驱动回退 `novatek_ts_fw_k81.bin`）、
