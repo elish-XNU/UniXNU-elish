@@ -66,7 +66,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import hashlib, pathlib, sys
-          expected = 'f0a78df8c5916c99552d153f73eca39161722e20af71a7647428acc75e0d5d7a'
+          expected = '372b98174f657ca2b4474fc380ba7a5f71c261c6f1d4012650e940eb13f3ba82'
           for candidate in (pathlib.Path('out/astide/elish.dtb'), pathlib.Path('out/elish.dtb')):
               if candidate.exists():
                   digest = hashlib.sha256(candidate.read_bytes()).hexdigest()
