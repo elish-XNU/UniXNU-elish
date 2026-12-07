@@ -1,0 +1,9 @@
+out/
+build/
+.cache/
+local.toml
+*.img
+*.dtb
+__pycache__/
+*.py[cod]
+*.adt

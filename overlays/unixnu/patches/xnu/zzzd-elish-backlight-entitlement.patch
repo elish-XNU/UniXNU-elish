@@ -1,0 +1,19 @@
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -4086,6 +4086,16 @@ is_io_registry_entry_set_properties
+ 		// must return success after vm_map_copyout() succeeds
+ 		obj = OSUnserializeXML((const char *) data, propertiesCnt );
+ 		vm_deallocate( kernel_map, data, propertiesCnt );
++		extern bool elish_backlight_display_request(IORegistryEntry *, OSObject *) __attribute__((weak_import));
++		/* The board panel service accepts only brightness and fade from platform display clients. */
++		if (obj && elish_backlight_display_request && elish_backlight_display_request(entry, obj)
++		    && IOCurrentTaskHasEntitlement("com.apple.internal.display-params-access-privileged")
++		    && csproc_get_platform_binary(current_proc())) {
++			*result = entry->setProperties(obj);
++			obj->release();
++			return KERN_SUCCESS;
++		}
++
+ 
+ 		if (!obj) {
+ 			res = kIOReturnBadArgument;

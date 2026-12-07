@@ -1,0 +1,90 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -392,7 +392,7 @@
+ static int load_return_to_errno(load_return_t lrtn);
+ static int execargs_alloc(struct image_params *imgp);
+ static int execargs_free(struct image_params *imgp);
+-static int exec_check_permissions(struct image_params *imgp);
++static int exec_check_permissions(struct image_params *imgp, const char **stage);
+ static int exec_extract_strings(struct image_params *imgp);
+ static int exec_add_apple_strings(struct image_params *imgp, const load_result_t *load_result);
+ static int exec_handle_sugid(struct image_params *imgp);
+@@ -2215,5 +2215,9 @@ exec_activate_image(struct image_params *imgp)
+ 	struct nameidata *ndp = NULL;
+ 	const char *excpath;
++	const char *radio_stage = "lookup";
++#if defined(XNU_ELISH_OWNER_TRACE)
++	const char *radio_service = NULL;
++#endif
+ 	int error;
+ 	int resid;
+ 	int once = 1;   /* save SGUID-ness for interpreted files */
+@@ -2240,5 +2244,12 @@ exec_activate_image(struct image_params *imgp)
+ 	}
+ 
++#if defined(XNU_ELISH_OWNER_TRACE)
++	if (strcmp(excpath, "/private/var/ngpu/wifi-bin/unixnu-wpa_supplicant") == 0) {
++		radio_service = "org.unixnu.wifi.supplicant";
++	} else if (strcmp(excpath, "/private/var/ngpu/bt-bin/BlueTool") == 0) {
++		radio_service = "org.unixnu.bluetooth.bluetool";
++	}
++#endif
+ 	/* Use excpath, which contains the copyin-ed exec path */
+ 	DTRACE_PROC1(exec, uintptr_t, excpath);
+ 
+@@ -2280,7 +2291,8 @@ again:
+-	error = exec_check_permissions(imgp);
++	error = exec_check_permissions(imgp, &radio_stage);
+ 	if (error) {
+ 		goto bad;
+ 	}
++	radio_stage = "image";
+ 
+ 	/* Copy; avoid invocation of an interpreter overwriting the original */
+ 	if (once) {
+@@ -2393,6 +2405,13 @@ bad_notrans:
+ 	}
+ 	kfree_type(struct nameidata, ndp);
+ 
++#if defined(XNU_ELISH_OWNER_TRACE)
++	if (radio_service) {
++		extern void elish_radio_trace(const char *, const char *, const char *, int);
++		elish_radio_trace("exec", radio_service, radio_stage, error);
++	}
++#endif
++
+ 	return error;
+ }
+ 
+@@ -6483,7 +6502,7 @@
+ static int
+-exec_check_permissions(struct image_params *imgp)
++exec_check_permissions(struct image_params *imgp, const char **stage)
+ {
+ 	struct vnode *vp = imgp->ip_vp;
+ 	struct vnode_attr *vap = imgp->ip_vattr;
+ 	proc_t p = vfs_context_proc(imgp->ip_vfs_context);
+ 	int error;
+@@ -6490,5 +6509,6 @@ exec_check_permissions(struct image_params *imgp)
+ 	kauth_action_t action;
+ 
++	*stage = "attributes";
+ 	/* Only allow execution of regular files */
+ 	if (!vnode_isreg(vp)) {
+ 		return EACCES;
+@@ -6545,6 +6565,7 @@ exec_check_permissions(struct image_params *imgp)
+ 	}
+ 
+ #if CONFIG_MACF
++	*stage = "mac-exec";
+ 	error = mac_vnode_check_exec(imgp->ip_vfs_context, vp, imgp);
+ 	if (error) {
+ 		return error;
+@@ -6557,6 +6578,7 @@ exec_check_permissions(struct image_params *imgp)
+ 	if (p->p_lflag & P_LTRACED) {
+ 		action |= KAUTH_VNODE_READ_DATA;
+ 	}
++	*stage = "vnode-authorize";
+ 	if ((error = vnode_authorize(vp, NULL, action, imgp->ip_vfs_context)) != 0) {
+ 		return error;
+ 	}
