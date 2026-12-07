@@ -1,6 +1,6 @@
 # UniXNU-elish
 
-> **当前状态（2026-12-06）：原厂 iPadOS 17.7.11（21H461）已在真机进入用户态，尚未显示 Hello 欢迎页。**
+> **当前状态（2026-12-07）：小米平板 5 Pro Wi-Fi 已启动原厂 iPadOS 17.7.11（21H461）；触摸、按键、Setup 跳过和用户态 root 采集均已通过，界面进入主屏幕。GPU 没有可用 Metal 设备，渲染走 CPU 拷贝。背光服务暂时关闭：它启动后数秒会卡死整机。**
 > 实验版本通过 `fastboot boot` 临时启动；仍需本地固件、构建工具和驱动输入，尚不能从干净克隆直接复现完整镜像。
 
 设备：小米平板 5 Pro Wi-Fi（codename `elish`，SoC **SM8250-AC / 骁龙 870**，Kona）。
@@ -11,15 +11,18 @@
 | --- | --- | --- |
 | UEFI / XNU | 已启动 | 原厂 ABL 接受临时启动镜像，XNU 进入 BSD 初始化 |
 | UFS / APFS | 已验证 | 原厂 OS 根卷只读挂载，SystemOS 挂载完成 |
-| Data | 已验证（易失） | RAM Data 卷可写，重启后不保留运行状态 |
-| 用户态 | 部分通过 | 原厂 `launchd` 作为 PID 1 执行；SpringBoard、backboardd、budd、logd 已启动 |
-| Adreno 650 | 部分通过 | GPU GX 上电、CP 初始化和 Metal addon 已验证；完整 UI 渲染尚未验证 |
-| 显示 | 部分通过 | 1600×2560 GOP 帧缓冲，2× UI 缩放；已抓取 CRC 校验通过的真机截图，仍显示苹果 Logo |
-| Setup Assistant | 未通过 | 尚未观察到 `Setup` 进程启动；`lsd` 多次 SIGABRT，backboardd 曾异常退出后重启 |
-| 用户态日志 | 部分通过 | root 采集进程和 USB CDC 回传已验证，统一日志尚未成功导出 |
-| 触摸及其他外设 | 待验证 | 尚未完成输入、网络、音频、电源管理等功能的实机验收 |
+| Data | 已验证（易失） | 2 GiB RAM Data 卷可写，重启后不保留运行状态 |
+| 用户态 | 已到主屏幕 | 内核在 `elish-owner-log=1` 时以 addon 的 `/private/var/ngpu/bin/adrenoprobed` 作为 init，它拉起 collector 后 exec 原厂 `launchd`；SpringBoard、backboardd 运行，`Setup` 不启动 |
+| 用户态 root | 已验证（实验） | 上述 collector 以 uid 0 运行并经 CDC 回传统一日志；不使用越狱工具。addon 缺这个二进制时内核回退到原厂 launchd（`owner log init unavailable`） |
+| Adreno 650 | 部分通过 | GX 上电、CP 初始化、加速器注册和 Metal 插件加载通过；但所有 Metal 用户端打开都返回 `0xe00002e2`，metal2vulkan 不发布设备，GPU 帧交接未启用，渲染回退到 QuartzCore 软件路径（每帧约 30 ms 的 CPU 拷贝进扫描缓冲，上限约 30 fps） |
+| 显示 | 已验证 | 1600×2560 GOP 帧缓冲，2× UI 缩放；主屏幕、设置分栏与状态栏均能正常呈现 |
+| Setup Assistant | 已跳过 | 内核在挂载 Data 后写入 `com.apple.purplebuddy` 等偏好并直达主屏幕；原厂 `Setup` 不再启动 |
+| 用户态日志 | 部分通过 | root 采集器经 USB CDC 回传 launchd 文本；统一日志仍报 `OSLogStore missing` |
+| 背光 | 暂时关闭 | 该服务启动后界面数秒内整机卡死（105/106 复现；关闭后 300 秒 18 次心跳全通）。构建默认 `elish-backlight=0`，`ELISH_BACKLIGHT=1` 可重新开启 |
+| 触摸／实体键 | 已验证 | [NT36523 和 PM8150 按键](package/touch/README.md) 已接入；进入中文「外观」页，电源、音量＋、音量－的按下和松开均在 CDC 收到 |
+| Wi‑Fi／蓝牙 | 内核栈已跑通 | [QCA6390](package/radio/README.md)：PCIe0 训练、四路供电、蓝牙 ROM/补丁固件；`elish-wifi=6` 时 ath11k 阶段 6 到达最后一步（网络类注册完成、`en0` 发布）。用户态 `wifid` 尚未接入 |
 
-最新候选修复补齐了 RAM Data 的 10 个空目录，通过 APFS 检查与构建，尚待真机验证。下一步检查 LaunchServices 是否恢复、`Setup` 是否启动以及实际画面是否变化。
+未传 `smp=1` 的 30 分钟对照轮中，SpringBoard 三批都在等 `lsd`，直到 1,740 秒仍是白苹果。同一内核、ADT 和 RAM Data 仅增加 `smp=1` 后，后两批采样中 `lsd` 与 SpringBoard 均已进入主 RunLoop，原厂欢迎页持续显示到最后一帧。该轮经 `fastboot boot` 临时启动，未刷写分区，未完成 Setup。实验性 AppleKeyStore 状态服务不提供 SEP 硬件数据保护。
 
 实验源码及依赖版本见 [移植检查点](measurements/ufs-screen-only/ufs-usb-cdc/ufs-nop-usb/source-checkpoint/README.md)。仓库不包含原厂固件、生成的 GPU 固件数组、完整镜像或本地构建缓存。
 
