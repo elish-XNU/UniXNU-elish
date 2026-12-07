@@ -552,6 +552,8 @@ void gxOn() {
 // Mode 9. GPU register access for NativeAdreno (dword indices) through the GPU window.
 extern "C" {
 extern volatile uint32_t native_adreno_readonly_imports_owned;
+extern volatile uint32_t native_adreno_owned_coherent;
+extern volatile uint32_t native_adreno_io_coherent;
 extern volatile uint32_t native_adreno_smmu_coherent_walk, native_adreno_wc_enabled, native_adreno_written_imports_owned,
     native_adreno_pool_mib;
 NativeAdrenoGmuContextReport native_gpu_context;
@@ -1299,6 +1301,25 @@ bool metal() {
     char *row = native_gpu_rows[kRowMetal];
     const size_t cap = sizeof native_gpu_rows[0];
     unsigned stage = 0;
+    /* metal2vulkan offers its HOST_CACHED memory type only when the kernel advertises NativeAdrenoParamsOwnedCoherent, and without that
+     * type it refuses every device ("no bundled Vulkan device meets the runtime contract"). The A650 snoops CPU caches, so the coherent
+     * own-BO path is on by default; pipa-gpu-oc=0 turns the advertisement back off for an A/B. */
+    {
+        unsigned oc = 1;
+        PE_parse_boot_argn("pipa-gpu-oc", &oc, sizeof oc);
+        native_adreno_owned_coherent = oc ? 1u : 0u;
+        /* The driver only advertises OwnedCoherent when both flags hold, and nothing on this board sets the second one: sheng derives it
+         * from its GPU/CPU cache-coherence probe, which this port does not carry. gpu-io-coherent=1 asserts it for an A/B; the default
+         * keeps today's behaviour until the probe is ported. */
+        {
+            unsigned io = 0;
+            PE_parse_boot_argn("gpu-io-coherent", &io, sizeof io);
+            native_adreno_io_coherent = io ? 1u : 0u;
+        }
+        /* Turnip reads the flag from both the query params and the device info; the runtime's contract line prints both. */
+        if (oc) kDeviceInfo.flags |= NativeAdrenoDeviceCachedCoherent;
+        else kDeviceInfo.flags &= ~uint32_t(NativeAdrenoDeviceCachedCoherent);
+    }
     auto stop = [&](IOReturn why) {
         snprintf(row, cap, "METAL stopped at %u: %x", stage, static_cast<unsigned>(why));
         changed();

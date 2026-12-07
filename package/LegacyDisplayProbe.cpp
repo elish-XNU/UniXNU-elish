@@ -46,6 +46,19 @@ static IOService *pendingLegacyDisplay;
 static IOService *activeGOPPresenter, *activeGOPNub;
 
 extern "C" {
+#if ELISH_NATIVE_TOUCH
+void native_touch_probe(void);
+#endif
+#if ELISH_NATIVE_BACKLIGHT
+void elish_backlight_start(void);
+#endif
+#if ELISH_NATIVE_DSP
+void t970_adsp_start(void);
+void t970_sensors_start(void);
+#endif
+#if ELISH_NATIVE_DVFS
+void elish_cpufreq_start(void);
+#endif
 volatile uint32_t native_legacy_stage;
 volatile int native_legacy_meta_status = -1;
 volatile uint32_t native_legacy_init_result, native_legacy_start_result, native_legacy_probe_match;
@@ -64,6 +77,8 @@ volatile int native_legacy_unit_scale_status = -1;
 volatile uint32_t native_legacy_unit_scale_calls, native_legacy_chosen_scale, native_legacy_chosen_rotation;
 volatile uint32_t native_legacy_pm_stage, native_legacy_pm_calls, native_legacy_pm_callbacks, native_legacy_pm_ordinal;
 volatile int native_legacy_pm_status = -1;
+volatile uint64_t native_legacy_vsync_events[6];
+volatile unsigned native_legacy_vsync_hz;
 volatile uint32_t native_legacy_swap_validation_calls, native_legacy_swap_validation_result;
 volatile uint32_t native_legacy_swap_validation_reason;
 volatile uint64_t native_legacy_swap_request, native_legacy_swap_surface;
@@ -135,6 +150,7 @@ bool touchProbeStart(void);
 // The USB console, when the board links it. Weak, so a board without it still links and simply
 // loses the line; the same contract BootProgress.c uses for the same symbol.
 extern "C" size_t qcom_usb_debug_write(const void *, size_t) __attribute__((weak_import));
+extern "C" size_t qcom_usb_debug_enqueue(const void *, size_t) __attribute__((weak_import));
 
 // Called from the owned display before it writes a frame into the firmware framebuffer.
 bool native_legacy_prepare_scanout(void) {
@@ -191,6 +207,15 @@ void native_legacy_pm_observed(unsigned stage, IOReturn status, unsigned long or
 	native_legacy_pm_calls = native_legacy_pm_calls + 1;
 	if (stage == 3) {
 		native_legacy_pm_callbacks = native_legacy_pm_callbacks + 1;
+	}
+	// Leave controller polling to the USB worker while IOKit is changing power state.
+	if ((stage == 3 || stage == 4) && &qcom_usb_debug_enqueue) {
+		char message[96];
+		int length = snprintf(message, sizeof(message), "ELISH DISPLAY PM: %s ordinal=%lu status=%#x callback=%u\n",
+		    stage == 3 ? "enter" : "return", ordinal, (unsigned)status, native_legacy_pm_callbacks);
+		if (length > 0 && (size_t)length < sizeof(message)) {
+			(void)qcom_usb_debug_enqueue(message, (size_t)length);
+		}
 	}
 }
 
@@ -374,7 +399,7 @@ __attribute__((noinline)) void native_legacy_transfer_observed(IOReturn status, 
 
 // The raster hand-off: offer each swapped frame to the GOP presenter, which hands it to the GPU
 // client for the copy. This was a stub that declined every offer, so the display kept its CPU copy
-// path and GPUFRAME read "gpu offered 0" no matter what sheng-fb-gpu said. Note the arity: the
+// path and GPUFRAME read "gpu offered 0" even with fb-gpu=1. Note the arity: the
 // display driver calls this with six arguments, so a five-argument stub still linked under C
 // linkage and silently dropped the format.
 extern "C" IOService *native_gop_presenter_create(void);
@@ -414,16 +439,22 @@ __attribute__((noinline)) void native_legacy_retirement_observed(IOService *disp
 	native_legacy_retirement_calls = native_legacy_retirement_calls + 1;
 }
 
-// The refresh tick, as counters: armes, messages sent, idle stops, late deadlines, starts, and
-// refresh properties published at the requested rate. sheng prints these from its UFS log; here
-// they are only kept for a future reader.
-static volatile uint64_t vsyncEvents[6];
-static volatile unsigned vsyncHzValue;
+// The refresh tick: arms, messages sent, idle stops, late deadlines, starts, and refresh publications.
 void native_legacy_vsync_observed(unsigned event, unsigned hz) {
 	if (event < 6) {
-		vsyncEvents[event] = vsyncEvents[event] + 1;
+		native_legacy_vsync_events[event] = native_legacy_vsync_events[event] + 1;
 	}
-	vsyncHzValue = hz;
+	native_legacy_vsync_hz = hz;
+}
+
+void elish_display_vsync_client_trace(unsigned references, unsigned result) {
+	if (!qcom_usb_debug_enqueue) return;
+	char message[96];
+	const int length = snprintf(message, sizeof(message),
+	    "ELISH VSYNC CLIENT: selector=72 async-refs=%u status=%#x\n", references, result);
+	if (length > 0 && (size_t)length < sizeof(message)) {
+		(void)qcom_usb_debug_enqueue(message, (size_t)length);
+	}
 }
 
 void native_legacy_registration_observed(IOService *display) {
@@ -932,9 +963,52 @@ void native_legacy_display_late_probe(void) {
 	// "the kernel stopped earlier", which the panel otherwise cannot tell apart, because both
 	// leave the DarwinBoot frame in place.
 	native_legacy_paint_reached_band();
+#if ELISH_NATIVE_DVFS
+	elish_cpufreq_start();
+#endif
+#if ELISH_NATIVE_BACKLIGHT
+	elish_backlight_start();
+#endif
+#if ELISH_NATIVE_TOUCH
+	native_touch_probe();
+#endif
+#if ELISH_NATIVE_DSP
+	unsigned adspMode = 0;
+	unsigned dspMode = 0;
+	if (PE_parse_boot_argn("t970-adsp", &adspMode, sizeof(adspMode)) && adspMode == 1) {
+		t970_adsp_start();
+	}
+	if (PE_parse_boot_argn("t970-sensors", &dspMode, sizeof(dspMode)) && dspMode == 1) {
+		t970_sensors_start();
+	}
+#endif
 	// The A650 probe, at the point the reference board calls it (opt-in through pipa-gpu=<mode>).
 	extern void native_gpu_probe(void);
 	native_gpu_probe();
+	// The QCA6390 radios, after the probe's RSC users have settled (opt-in through elish-radio=1; each side gates on its own argument).
+	{
+		unsigned radio = 0;
+		PE_parse_boot_argn("elish-radio", &radio, sizeof(radio));
+		bool needRpmh = radio == 1;
+#if ELISH_NATIVE_DSP
+		// Booting the DSP uses the same RPMh rail-vote backend as the radios.
+		needRpmh |= adspMode == 2;
+#endif
+		extern bool elish_radio_rpmh_map(void);
+		if (needRpmh && elish_radio_rpmh_map()) {
+			if (radio == 1) {
+				extern void elish_wifi_start(void);
+				extern void elish_bluetooth_start(void);
+				elish_wifi_start();
+				elish_bluetooth_start();
+			}
+#if ELISH_NATIVE_DSP
+			if (adspMode == 2) {
+				t970_adsp_start();
+			}
+#endif
+		}
+	}
 	IOService *display = pendingLegacyDisplay;
 	if (!display) {
 		// Either the graphics kext load failed, so bsd_init never called the first entry, or the
@@ -1038,7 +1112,10 @@ void native_legacy_display_late_probe(void) {
 					 * display's node: a presenter attached under the display made SpringBoard find no
 					 * display and crash (sheng recorded that), so the placement is deliberate. */
 					unsigned gpu = 0;
-					if (PE_parse_boot_argn("sheng-fb-gpu", &gpu, sizeof gpu) && gpu == 1 && &native_gop_presenter_create) {
+					if (!PE_parse_boot_argn("fb-gpu", &gpu, sizeof gpu)) {
+						PE_parse_boot_argn("sheng-fb-gpu", &gpu, sizeof gpu);
+					}
+					if (gpu == 1 && &native_gop_presenter_create) {
 						IOService *handoff = native_gop_presenter_create();
 						IOService *home = IOService::getResourceService();
 						bool attached = false;

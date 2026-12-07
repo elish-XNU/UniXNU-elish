@@ -88,7 +88,7 @@ DONOR_TARGET_TYPE = b'J120\0'
 DONOR_PRODUCT_NAME = b'iPad Pro (12.9-inch) (2nd generation)\0'
 DONOR_ARTWORK_SUBTYPE = 2732     # iPad7,1 artwork index (pipa:177)
 DONOR_ARTWORK_SCALE = 2
-DONOR_ARTWORK_GAMUT = b'P3\0'
+DONOR_ARTWORK_GAMUT = b'sRGB\0'
 DONOR_COMPATIBLE_FALLBACK = b'iPad6,7\0'
 BUTTON_NAMES = b'hold\0voldown\0volup\0'   # no `menu`: no Home button on this tablet
 HOME_BUTTON_TYPE = 2             # non-mechanical; the value sheng/pipa pass through
@@ -198,6 +198,8 @@ def main():
                              f'default "{DONOR_PRODUCT_NAME_TEXT}"')
     parser.add_argument('--artwork-device-subtype', type=int, default=DONOR_ARTWORK_SUBTYPE,
                         help=f'override the artwork index (default {DONOR_ARTWORK_SUBTYPE} = iPad7,1)')
+    parser.add_argument('--text-fixup', action='append', default=[],
+                        help='<file>,<offset>,<original>,<replacement> for /chosen/text-fixups (repeatable)')
     parser.add_argument('--button-names', default=None,
                         help='override /buttons button-names (";" separated); '
                              f'default {BUTTON_NAMES_TEXT}')
@@ -241,6 +243,19 @@ def main():
     product_name = (args.product_name.encode() + b'\0') if args.product_name else (
         DONOR_PRODUCT_NAME if args.ipad_identity else b'Xiaomi Pad 5 Pro 5G\0')
     button_names = apple_string_list(args.button_names) if args.button_names else BUTTON_NAMES
+    boot_args = dict(arg.split('=', 1) for arg in os.getenv('UNIXNU_PAYLOAD_KERNEL_ARGS', '').split()
+                     if '=' in arg)
+    radio_nodes = []
+    if boot_args.get('elish-radio') == '1':
+        if boot_args.get('elish-wifi') == '6':
+            radio_nodes.append(node('wlan', [('compatible', b'qcom,qca6390\0')]))
+        try:
+            bt_mode = int(boot_args.get('elish-bt', '0'), 0)
+        except ValueError:
+            bt_mode = 0
+        if bt_mode >= 0 and (bt_mode & 257) == 257:
+            radio_nodes.append(node('bluetooth', [('device_type', b'bluetooth\0'),
+                                                 ('compatible', b'qcom,qca6390-bt\0')]))
 
     cpus = [node('cpu%d' % index,
                  [('state', b'running\0' if index == 0 else b'waiting\0'),
@@ -292,6 +307,8 @@ def main():
               if args.root_match_volume_uuid else []),
             # Strict policy for the original AMFI: platform code only; keeps AMFI enforcing.
             ('amfi-only-platform-code', struct.pack('<I', 1)),
+            *([('text-fixups', b''.join(entry.encode() + b'\0' for entry in args.text_fixup))]
+              if args.text_fixup else []),
             *empty_nvram_proxy()],
             [node('memory-map', ([("PackedRAMDisk" if args.packed_data_ramdisk else "RAMDisk", bytes(16))]
                                  if (args.data_ramdisk or args.packed_data_ramdisk) else []) +
@@ -332,7 +349,7 @@ def main():
               # UFS at 0x01d84000 lies BELOW the arm-io window, so the node carries no reg; it
               # exists for class matching only (pipa:191-193). The SM8250 controller facts live in
               # astide kona.dtsi:3069-3079 (reg/IRQ SPI 265/2 lanes/19.2 MHz ref).
-              node('ufshc', [('compatible', b'qcom,sm8250-ufshc\0')])]),
+              node('ufshc', [('compatible', b'qcom,sm8250-ufshc\0')]), *radio_nodes]),
     ])
 
     args.output.parent.mkdir(parents=True, exist_ok=True)

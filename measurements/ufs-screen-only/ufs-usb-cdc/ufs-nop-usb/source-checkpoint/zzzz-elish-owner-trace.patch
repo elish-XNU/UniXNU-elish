@@ -101,6 +101,38 @@
  #include <kern/boot_progress.h>
  /*
   * Copyright (c) 2000-2016 Apple Inc. All rights reserved.
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -9747,7 +9747,7 @@
+  */
+ /* ARGSUSED */
+ static int
+-mkdir1at(vfs_context_t ctx, user_addr_t path, struct vnode_attr *vap, int fd,
++mkdir1at_impl(vfs_context_t ctx, user_addr_t path, struct vnode_attr *vap, int fd,
+     enum uio_seg segflg)
+ {
+ 	vnode_t vp, dvp;
+@@ -9861,6 +9861,20 @@
+ 
+ 	return error;
+ }
++
++static int
++mkdir1at(vfs_context_t ctx, user_addr_t path, struct vnode_attr *vap, int fd,
++    enum uio_seg segflg)
++{
++	int error = mkdir1at_impl(ctx, path, vap, fd, segflg);
++#if defined(XNU_ELISH_OWNER_TRACE)
++	if (segflg == UIO_USERSPACE && error && error != EEXIST) {
++		extern void elish_owner_mkdir_error(user_addr_t, int, int);
++		elish_owner_mkdir_error(path, fd, error);
++	}
++#endif
++	return error;
++}
+ 
+ /*
+  * mkdir_extended: Create a directory; with extended security (ACL).
 --- a/osfmk/arm64/sleh.c
 +++ b/osfmk/arm64/sleh.c
 @@ -1,3 +1,4 @@

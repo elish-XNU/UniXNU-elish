@@ -2,9 +2,9 @@
 // No-op definitions of the probe hooks the patched XNU references while pipa_defconfig leaves their component out.
 // Each hook runs only on its boot argument, which board.toml does not pass; the kernel link needs the symbol anyway.
 
-// Hooks the display board half calls, absent from this port: HID, GPU, key store and PCIe.
+// Hooks the display board half calls, absent from this port: HID, GPU and PCIe. The key store
+// hook now comes from package/KeyStoreProbe.cpp, which links into the display archive.
 int native_hid_input_probe(void) { return 0; }
-void native_keystore_probe(void) {}
 void alioth_pcie_init(void) {}
 // Declared weak by the display probe; this port has no implementation of them yet.
 void alioth_backlight_probe(void) {}

@@ -264,8 +264,25 @@ timeout = 3                          # 无人值守时自动启动 USB 探针
 #   = 0x2f9900000（12 GiB 机型）。elish 有 6/8 GiB 两个版本，**必须实读**。
 dram_size = "0x200000000"          # 256 GB storage tier => 8 GiB variant (elish combos: 6+128 / 8+256);
                                    # matches enuma 8 GiB measured unit (MemTotal 7793540 kB). Re-confirm on first boot.
-skip_setup_tool = "scripts/seed-data-skip-setup.py"   # 主仓库的脚本（--skip-setup 用）
-panic_screen = true                  # 把 panic 屏打进 payload 里的内核副本：无 UART 时唯一的内核输出
+skip_setup_tool = "scripts/seed-data-skip-setup.py"
+# SM-T733 21H461 sRGB/BGRA8 policy (gts7xlwifi, 12 entries): RenderBox takes its BGRA8 branch for ordinary RGB8 output, and
+# QuartzCore stores false for CADeviceUseCIF10 (MG and preference), universal/lossy compression, EDR factor, hardware HDR and
+# HDR TV modes. The original bytes are checked by the kernel before each write; the same 21H461 SystemOS cache is used here.
+text_fixups = [
+  "dyld_shared_cache_arm64.15,421e8bc,28ad1bb0008544f9,c0035fd6008544f9",
+  "dyld_shared_cache_arm64.13,1b05bec,44008052,24008052",
+  "dyld_shared_cache_arm64.13,1b05b08,44008052,24008052",
+  "BTAudioHALPlugin,38bec,ffc300d1f44f01a9,000080d2c0035fd6",
+  "dyld_shared_cache_arm64.31,40c448,4001899ac2fc1736e7ffff17,4001899ae8ffff17e7ffff17",
+  "dyld_shared_cache_arm64.03,27cfe84,f39c35f060423839c0010034,f39c35f07f423839c0010034",
+  "dyld_shared_cache_arm64.03,27cfebc,e8079f1a68423839e80740f9,e8079f1a7f423839e80740f9",
+  "dyld_shared_cache_arm64.03,272df00,08a2359000813039e00313aa,08a235901f813039e00313aa",
+  "dyld_shared_cache_arm64.03,272dea4,08a2359000412539e00313aa,08a235901f412539e00313aa",
+  "dyld_shared_cache_arm64.03,28d6ae4,490932b028013b39fd7bc1a8,490932b03f013b39fd7bc1a8",
+  "dyld_shared_cache_arm64.03,28d7b7c,4809329000813b39fd7bc1a8,480932901f813b39fd7bc1a8",
+  "dyld_shared_cache_arm64.03,28d7ce0,2900805209c12339c0035fd6,290080521fc12339c0035fd6",
+]   # 主仓库的脚本（--skip-setup 用）
+panic_screen = false                 # 密钥事件服务占用原 panic 屏空隙；panic 仍经 USB CDC 控制台输出
 panic_reset = 8                      # NOP 日志经 CDC 发出后自动回 fastboot
 # 与 sheng/pipa/umi 相同 IPSW 的两个原始 trust cache 哈希；现在可用公开脚本导出：
 #   UniXNU/scripts/build-original-system-trust.py + make-owner-trust-bundle.py
@@ -282,6 +299,7 @@ kernel_args = [
   "serial=3",
   "debug=0x14e",
   "kt_fixed_zones=120",
+  "smp=1",                            # ArmCpu 需显式开启副核；已验证可到原厂 Hello
   "armcpu-diagnostics=1",
   "sheng-pmgr=2",
   "qcom-usb-debug=1",

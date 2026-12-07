@@ -1,4 +1,6 @@
 /* Early XNU USB-only probe. No UFS command is issued. */
+#include <kern/backtrace.h>
+#include <kern/clock.h>
 #include <kern/cpu_number.h>
 #include <kern/debug.h>
 #include <kern/processor.h>
@@ -8,9 +10,11 @@
 #include <pexpert/pexpert.h>
 #include <sys/proc.h>
 #include <sys/proc_internal.h>
+#include <sys/signal.h>
 #include <sys/sysctl.h>
 #include <sys/vm.h>
 #include <mach/arm/thread_status.h>
+#include <mach/mach_time.h>
 #include <QcomXnuUsbDebug.h>
 #if ELISH_OWNER_ROOT_TRACE
 #include <sys/proc.h>
@@ -21,6 +25,9 @@ extern volatile int native_owner_cache_root_recheck;
 #if ELISH_OWNER_DATA_TRACE
 extern volatile int native_owner_data_stage, native_owner_data_status;
 #endif
+#if ELISH_DSP_TRACE
+extern volatile int32_t native_adsp_stats[16], t970_sensors[16], t970_accel[8];
+#endif
 #if ELISH_LEGACY_DISPLAY_TRACE
 extern volatile uint32_t native_legacy_stage, native_legacy_probe_match, native_legacy_dt_attached,
     native_legacy_registration_calls, native_legacy_gop_width, native_legacy_gop_height;
@@ -29,6 +36,11 @@ extern volatile uint32_t native_legacy_client_calls, native_legacy_swap_accepted
     native_legacy_swap_rejected_count, native_legacy_transfer_calls, native_legacy_retirement_calls;
 extern volatile int native_legacy_transfer_status;
 extern volatile uint64_t native_legacy_transfer_bytes;
+extern volatile uint32_t native_legacy_formats[10];
+extern volatile uint64_t native_legacy_early_failures, native_legacy_swap_timeouts;
+extern volatile uint64_t native_legacy_copy_sum, native_legacy_copy_max;
+extern volatile uint64_t native_legacy_vsync_events[6], native_gop_gpu_completions;
+extern volatile unsigned native_legacy_vsync_hz;
 #endif
 #if ELISH_GPU_TRACE
 extern char native_gpu_rows[31][120];
@@ -40,10 +52,168 @@ extern volatile int native_gpu_addon_error;
 #endif
 
 extern int snprintf(char *, size_t, const char *, ...) __printflike(3, 4);
+extern int qcom_usb_debug_control_take_reboot(void);
+
+#if ELISH_GPU_TRACE
+/* The driver records who asked for MetalPluginName and who opened its accelerator, and with what verdicts. */
+struct elish_gpu_asker { char name[20]; uint32_t reads; };
+struct elish_gpu_open { char name[20]; uint32_t type, macf, res, attach, foreign; };
+/* Prefix of the driver's native_adreno_metal_diag: the plugin writes progress marks into the shared device. */
+struct elish_gpu_diag {
+    uint32_t opens, busy, bad, closes, reports, property_reads, foreign_opens, foreign_type, name_reads, calls,
+        last_selector, last_status, ext_entries, ext_selector, ext_status, ext_in, ext_out, tunnel_calls, probes;
+    uint32_t sel_bits[8];
+    uint32_t mb_maps, mb_calls, marks_total, marks[16];
+    uint32_t chk_macf, chk_res, chk_type, type_pass_lo, type_pass_hi, attach_status, inflight, inflight_since_calls,
+        forced_unmaps;
+    char opener[3][17];
+    char reader[3][17];
+    char name_reader[17];
+    char starter[3][17];
+    char report[192];
+    char report2[192];
+    uint32_t grants;
+};
+extern struct elish_gpu_asker native_adreno_metal_askers[12];
+extern struct elish_gpu_open native_adreno_open_log[8];
+extern volatile uint32_t native_adreno_open_log_count;
+extern struct elish_gpu_diag native_adreno_metal_diag;
+extern char native_adreno_metal_rows[48][96];
+
+/* The GPU probe runs before launchd; its rows otherwise reach CDC only at the timed reset. */
+static void elish_gpu_report(unsigned at)
+{
+    char text[1200];
+    int length = snprintf(text, sizeof(text),
+        "ELISH GPU: at=%us step=%u chg=%u addon=%d/%d,%d/%d,%d/%d files=%d w=%d eq=%d x=%d e=%d | %s | %s | %s | %s | %s | %s | %s | %s | %s\n",
+        at, native_gpu_step, native_gpu_changes,
+        native_gpu_addon_stage, native_gpu_addon_status, native_gpu_addon2_stage, native_gpu_addon2_status,
+        native_gpu_addon3_stage, native_gpu_addon3_status, native_gpu_addon_files, native_gpu_addon_written,
+        native_gpu_addon_same, native_gpu_addon_failed, native_gpu_addon_error,
+        native_gpu_rows[0], native_gpu_rows[24], native_gpu_rows[17], native_gpu_rows[19], native_gpu_rows[18],
+        native_gpu_rows[26], native_gpu_rows[27], native_gpu_rows[28], native_gpu_rows[25]);
+    if (length > 0 && (size_t)length < sizeof(text)) {
+        (void)qcom_usb_debug_write(text, (size_t)length);
+        (void)qcom_usb_debug_wait_drained(300);
+    }
+    length = 0;
+    for (unsigned i = 0; i < 12; ++i)
+        if (native_adreno_metal_askers[i].name[0])
+            length += snprintf(text + length, sizeof(text) - (size_t)length, " %s:%u",
+                               native_adreno_metal_askers[i].name, native_adreno_metal_askers[i].reads);
+    if (length > 0) {
+        static const char prefix[] = "ELISH GPU ASK:";
+        (void)qcom_usb_debug_write(prefix, sizeof(prefix) - 1);
+        (void)qcom_usb_debug_write(text, (size_t)length);
+        (void)qcom_usb_debug_write("\n", 1);
+        (void)qcom_usb_debug_wait_drained(300);
+    }
+    length = snprintf(text, sizeof(text),
+        "ELISH GPU DIAG: marks=%u bad=%u grants=%u attach=%u macf=%x res=%x | %s | %s\n",
+        native_adreno_metal_diag.marks_total, native_adreno_metal_diag.bad, native_adreno_metal_diag.grants,
+        native_adreno_metal_diag.attach_status, native_adreno_metal_diag.chk_macf, native_adreno_metal_diag.chk_res,
+        native_adreno_metal_diag.report, native_adreno_metal_diag.report2);
+    if (length > 0 && (size_t)length < sizeof(text)) {
+        (void)qcom_usb_debug_write(text, (size_t)length);
+        (void)qcom_usb_debug_wait_drained(300);
+    }
+    for (unsigned row = 0; row < 48; ++row) {
+        if (!native_adreno_metal_rows[row][0]) continue;
+        length = snprintf(text, sizeof(text), "ELISH GPU ROW %02u: %.95s\n", row, native_adreno_metal_rows[row]);
+        (void)qcom_usb_debug_write(text, (size_t)length);
+        (void)qcom_usb_debug_wait_drained(300);
+    }
+    length = snprintf(text, sizeof(text), "ELISH GPU OPEN: n=%u", native_adreno_open_log_count);
+    for (unsigned i = 0; i < 8 && length > 0 && (size_t)length < sizeof(text) - 80; ++i) {
+        const struct elish_gpu_open *o = &native_adreno_open_log[i];
+        if (!o->name[0]) continue;
+        length += snprintf(text + length, sizeof(text) - (size_t)length, " %s t%x m%x r%x a%x f%x",
+                           o->name, o->type, o->macf, o->res, o->attach, o->foreign);
+    }
+    if (length > 0 && (size_t)length < sizeof(text)) {
+        (void)qcom_usb_debug_write(text, (size_t)length);
+        (void)qcom_usb_debug_write("\n", 1);
+        (void)qcom_usb_debug_wait_drained(300);
+    }
+    length = snprintf(text, sizeof(text), "ELISH GPU MARK: n=%u ok=%u bad=%u busy=%u", native_adreno_metal_diag.marks_total,
+                      native_adreno_metal_diag.opens, native_adreno_metal_diag.bad, native_adreno_metal_diag.busy);
+    for (unsigned i = 0; i < 16 && (size_t)length < sizeof(text) - 12; ++i)
+        length += snprintf(text + length, sizeof(text) - (size_t)length, " %x", native_adreno_metal_diag.marks[i]);
+    if (length > 0 && (size_t)length < sizeof(text)) {
+        (void)qcom_usb_debug_write(text, (size_t)length);
+        (void)qcom_usb_debug_write("\n", 1);
+        (void)qcom_usb_debug_wait_drained(300);
+    }
+}
+#endif
+/* ARMv8.3 pointer authentication: ID_AA64ISAR1_EL1's APA/API/GPA/GPI fields, for whether an
+   arm64e (PAC) userland could run on this SoC at all. */
+extern uint32_t cs_text_fixup_parsed __attribute__((weak_import));
+extern uint32_t cs_text_fixup_applied __attribute__((weak_import));
+extern uint32_t cs_text_fixup_done __attribute__((weak_import));
+static void elish_cpu_report(void)
+{
+    uint64_t isar1;
+    char text[128];
+    __asm__ volatile("mrs %0, S3_0_C0_C6_1" : "=r"(isar1));
+    int length = snprintf(text, sizeof(text), "ELISH CPU: isar1=%016llx apa=%llu api=%llu gpa=%llu gpi=%llu\n",
+        (unsigned long long)isar1, (unsigned long long)((isar1 >> 4) & 0xf), (unsigned long long)((isar1 >> 8) & 0xf),
+        (unsigned long long)((isar1 >> 24) & 0xf), (unsigned long long)((isar1 >> 28) & 0xf));
+    if (length > 0 && (size_t)length < sizeof(text)) {
+        (void)qcom_usb_debug_write(text, (size_t)length);
+        (void)qcom_usb_debug_wait_drained(300);
+    }
+    if (&cs_text_fixup_parsed && &cs_text_fixup_applied) {
+        length = snprintf(text, sizeof(text), "ELISH FIXUP: parsed=%u applied=%u done=%03x\n",
+                          cs_text_fixup_parsed, cs_text_fixup_applied, &cs_text_fixup_done ? cs_text_fixup_done : 0);
+        if (length > 0 && (size_t)length < sizeof(text)) {
+            (void)qcom_usb_debug_write(text, (size_t)length);
+            (void)qcom_usb_debug_wait_drained(300);
+        }
+    }
+}
 extern size_t strlen(const char *);
 extern int strcmp(const char *, const char *);
 extern processor_t thread_bind(processor_t);
 extern void thread_terminate_self(void);
+
+#ifdef ELISH_UI_TRACE
+#include "UmiUserWire.h"
+uint64_t boot_progress_epoch, boot_progress_frequency;
+extern void boot_process_capture(void);
+extern int umi_ui_wait_snapshot(unsigned first, unsigned seconds, uint64_t rows[8][64]);
+
+static void elish_ui_trace_worker(void *arg, wait_result_t result)
+{
+    (void)arg;
+    (void)result;
+    static uint64_t rows[8][64];
+    static uint32_t wire[3 + 64 * 42 / sizeof(uint32_t)] = {0x43474244};
+    static const unsigned intervals[] = {120, 180, 300};
+
+    __asm__ volatile("isb; mrs %0, cntpct_el0; mrs %1, cntfrq_el0"
+        : "=r" (boot_progress_epoch), "=r" (boot_progress_frequency));
+    for (unsigned batch = 0; batch < sizeof(intervals) / sizeof(intervals[0]); ++batch) {
+        if (assert_wait_timeout((event_t)&boot_progress_epoch, THREAD_UNINT,
+                intervals[batch], NSEC_PER_SEC) == THREAD_WAITING)
+            thread_block(THREAD_CONTINUE_NULL);
+
+        boot_process_capture();
+        uint64_t counter;
+        __asm__ volatile("isb; mrs %0, cntpct_el0" : "=r" (counter));
+        unsigned seconds = (unsigned)((counter - boot_progress_epoch) / boot_progress_frequency);
+        if (!umi_ui_wait_snapshot(batch * 8 + 1, seconds, rows)) continue;
+        for (unsigned index = 0; index < 8; ++index) {
+            wire[1] = wire[2] = 0;
+            if (umi_user_wire_repeat(wire, "WAIT", (unsigned)rows[index][1], rows[index], 64, 1)) {
+                (void)qcom_usb_debug_write(wire + 3, wire[2]);
+                (void)qcom_usb_debug_wait_drained(200);
+            }
+        }
+    }
+    thread_terminate_self();
+}
+#endif
 
 /* A privileged, write-only sink for the owner log job; off in other boots. */
 static int elish_owner_log SYSCTL_HANDLER_ARGS
@@ -70,8 +240,6 @@ SYSCTL_PROC(_debug, OID_AUTO, elish_owner_log, CTLTYPE_OPAQUE | CTLFLAG_WR | CTL
     0, 0, elish_owner_log, "-", "Owner unified-log USB sink");
 
 /* The alternate kernel linker requires definitions for these weak board hooks. */
-volatile int32_t t970_muic[8];
-int t970_rpmh_write(const char *name, uint32_t word, uint32_t value);
 int boot_reset_bootloader(char *text, unsigned size);
 void boot_progress_persist(const char *text, uint32_t color);
 volatile uint32_t elish_usb_marker_ready;
@@ -104,11 +272,6 @@ void elish_panic_report(const char *text, size_t length)
         request_fastboot_reset();
 }
 
-int t970_rpmh_write(const char *name, uint32_t word, uint32_t value)
-{
-    return -1;
-}
-
 static void report(const char *text)
 {
     volatile uint32_t *ring = (volatile uint32_t *)ml_io_map(0xb0000000, 0x200000);
@@ -135,6 +298,29 @@ void boot_progress_persist(const char *text, uint32_t color)
     report("\n");
 }
 
+static void elish_cpu_status(volatile const uint32_t *epss, uint64_t boot_ms)
+{
+    static uint32_t previous[3][3] = {{UINT32_MAX}};
+    uint32_t domains[3][3];
+    for (unsigned domain = 0; domain < 3; ++domain) {
+        // SM8250 vendor DT: three adjacent EPSS pages. Use the T970 read-only register set.
+        volatile const uint32_t *regs = epss + domain * (0x1000 / sizeof(*epss));
+        domains[domain][0] = regs[0x0 / 4];
+        domains[domain][1] = regs[0x20 / 4];
+        domains[domain][2] = regs[0x320 / 4];
+    }
+    if (memcmp(previous, domains, sizeof(domains)) == 0) return;
+    memcpy(previous, domains, sizeof(domains));
+    char text[128];
+    int length = snprintf(text, sizeof(text),
+        "ELISH CPU: boot-ms=%llu enable/state/vote=%x/%x/%x %x/%x/%x %x/%x/%x\n",
+        (unsigned long long)boot_ms, domains[0][0], domains[0][1], domains[0][2],
+        domains[1][0], domains[1][1], domains[1][2], domains[2][0], domains[2][1], domains[2][2]);
+    if (length > 0 && (size_t)length < sizeof(text)) {
+        (void)qcom_usb_debug_enqueue(text, (size_t)length);
+    }
+}
+
 static void elish_screenshot_worker(void *arg, wait_result_t result)
 {
     (void)arg;
@@ -145,12 +331,105 @@ static void elish_screenshot_worker(void *arg, wait_result_t result)
         thread_block(THREAD_CONTINUE_NULL);
         if (qcom_usb_debug_control_start()) {
             static const char ready[] = "ELISH SCREENSHOT: USB control ready\n";
+            static const unsigned samples[] = {30, 120, 240, 300, 360, 420};
+            uint64_t start = mach_absolute_time();
+            unsigned sample = 0;
+            unsigned cpu_status = 0;
+            PE_parse_boot_argn("elish-cpu-status", &cpu_status, sizeof(cpu_status));
+            volatile const uint32_t *epss = cpu_status == 1 ?
+                (volatile const uint32_t *)ml_io_map(0x18591000, 0x3000) : NULL;
+            uint64_t last_cpu_window = 0;
+#if ELISH_LEGACY_DISPLAY_TRACE
+            unsigned last_frame_sample = 0;
+            uint32_t last_accepted = 0, last_retired = 0;
+            uint64_t last_completed = 0, last_vsync = 0, last_timeouts = 0;
+#endif
             (void)qcom_usb_debug_write(ready, sizeof(ready) - 1);
             while (!panic_active()) {
                 qcom_usb_debug_poll();
+                /* The host's REBOOT verb only queues a request; the PSCI reset that services it lives here, next to the timer's. */
+                if (qcom_usb_debug_control_take_reboot()) request_fastboot_reset();
                 if (assert_wait_timeout((event_t)&elish_usb_marker_ready, THREAD_UNINT,
                         1, NSEC_PER_MSEC) == THREAD_WAITING)
                     thread_block(THREAD_CONTINUE_NULL);
+                uint64_t now = mach_absolute_time(), elapsed;
+                absolutetime_to_nanoseconds(now - start, &elapsed);
+                unsigned seconds = (unsigned)(elapsed / NSEC_PER_SEC);
+                if (epss) {
+                    const uint64_t cpu_window = elapsed / (20 * NSEC_PER_MSEC);
+                    if (cpu_window != last_cpu_window) {
+                        last_cpu_window = cpu_window;
+                        uint64_t uptime;
+                        absolutetime_to_nanoseconds(now, &uptime);
+                        elish_cpu_status(epss, uptime / NSEC_PER_MSEC);
+                    }
+                }
+#if ELISH_LEGACY_DISPLAY_TRACE
+                if (seconds != last_frame_sample) {
+                    last_frame_sample = seconds;
+                    uint32_t accepted = native_legacy_swap_accepted_count;
+                    uint32_t retired = native_legacy_retirement_calls;
+                    uint64_t completed = native_gop_gpu_completions;
+                    uint64_t vsync = native_legacy_vsync_events[1];
+                    uint64_t timeouts = native_legacy_swap_timeouts;
+                    if (accepted != last_accepted || retired != last_retired || completed != last_completed ||
+                            vsync != last_vsync || timeouts != last_timeouts) {
+                        uint64_t uptime;
+                        absolutetime_to_nanoseconds(now, &uptime);
+                        char frames[208];
+                        int length = snprintf(frames, sizeof(frames),
+                            "ELISH FRAMES: boot-ms=%llu accepted=%u retired=%u gpu-done=%llu vsync-sent=%llu timeouts=%llu\n",
+                            (unsigned long long)(uptime / NSEC_PER_MSEC), accepted, retired,
+                            (unsigned long long)completed, (unsigned long long)vsync, (unsigned long long)timeouts);
+                        if (length > 0 && (size_t)length < sizeof(frames))
+                            (void)qcom_usb_debug_write(frames, (size_t)length);
+                        last_accepted = accepted;
+                        last_retired = retired;
+                        last_completed = completed;
+                        last_vsync = vsync;
+                        last_timeouts = timeouts;
+                    }
+                }
+#endif
+                if (sample < sizeof(samples) / sizeof(samples[0]) && seconds >= samples[sample]) {
+                    ++sample;
+#if ELISH_DSP_TRACE
+                    char dsp[288];
+                    int dsp_length = snprintf(dsp, sizeof(dsp),
+                        "ELISH DSP: at=%us adsp stage=%d rc=%d slave=%x items=%x qmp=%x slpi stage=%d rc=%d slave=%x items=%x accel=%d axes-mg=%d/%d/%d fw-kib=%d/%d\n",
+                        seconds, native_adsp_stats[0], native_adsp_stats[1], (unsigned)native_adsp_stats[3],
+                        (unsigned)native_adsp_stats[4], (unsigned)native_adsp_stats[5], t970_sensors[0],
+                        t970_sensors[1], (unsigned)t970_sensors[3], (unsigned)t970_sensors[4],
+                        t970_accel[0], t970_accel[1], t970_accel[2], t970_accel[3],
+                        native_adsp_stats[7], t970_sensors[6]);
+                    if (dsp_length > 0 && (size_t)dsp_length < sizeof(dsp))
+                        qcom_usb_debug_write(dsp, (size_t)dsp_length);
+#endif
+#if ELISH_LEGACY_DISPLAY_TRACE
+                    char text[512];
+                    int length = snprintf(text, sizeof(text),
+                        "ELISH SWAP: at=%us accepted=%u rejected=%u retired=%u BGRA=%u &BGA=%u RGhA=%u bad-format=%u last-bad=%08x direct=%u gpu=%u/%u cpu=%u/%u copy-ticks=%llu/%llu gpu-fail=%llu timeout=%llu gpu-done=%llu vsync-hz=%u started=%llu armed=%llu idle=%llu sent=%llu late=%llu refresh=%llu\n",
+                        seconds, native_legacy_swap_accepted_count, native_legacy_swap_rejected_count,
+                        native_legacy_retirement_calls, native_legacy_formats[0], native_legacy_formats[1],
+                        native_legacy_formats[2], native_legacy_formats[3], native_legacy_formats[4],
+                        native_legacy_formats[5], native_legacy_formats[6], native_legacy_formats[7],
+                        native_legacy_formats[8], native_legacy_formats[9],
+                        (unsigned long long)native_legacy_copy_sum, (unsigned long long)native_legacy_copy_max,
+                        (unsigned long long)native_legacy_early_failures, (unsigned long long)native_legacy_swap_timeouts,
+                        (unsigned long long)native_gop_gpu_completions, native_legacy_vsync_hz,
+                        (unsigned long long)native_legacy_vsync_events[4], (unsigned long long)native_legacy_vsync_events[0],
+                        (unsigned long long)native_legacy_vsync_events[2], (unsigned long long)native_legacy_vsync_events[1],
+                        (unsigned long long)native_legacy_vsync_events[3], (unsigned long long)native_legacy_vsync_events[5]);
+                    if (length > 0 && (size_t)length < sizeof(text)) {
+                        (void)qcom_usb_debug_write(text, (size_t)length);
+                        (void)qcom_usb_debug_wait_drained(300);
+                    }
+#endif
+#if ELISH_GPU_TRACE
+                    elish_gpu_report(seconds);
+#endif
+                    elish_cpu_report();
+                }
             }
         }
         thread_bind(PROCESSOR_NULL);
@@ -173,6 +452,15 @@ void elish_owner_stage(const char *stage)
         if (PE_parse_boot_argn("offline-screenshot", &enabled, sizeof(enabled)) && enabled == 1 &&
             kernel_thread_start(elish_screenshot_worker, NULL, &worker) == KERN_SUCCESS)
             thread_deallocate(worker);
+#ifdef ELISH_UI_TRACE
+        if (kernel_thread_start(elish_ui_trace_worker, NULL, &worker) == KERN_SUCCESS)
+            thread_deallocate(worker);
+#endif
+#if ELISH_LEGACY_DISPLAY_TRACE
+        /* Publish after BSD autoconfiguration and before launchd starts. */
+        extern void native_keystore_probe(void);
+        native_keystore_probe();
+#endif
     }
 }
 
@@ -189,6 +477,20 @@ void elish_owner_root_result(int apple, int owner, int readonly, unsigned device
 
 static volatile unsigned elish_owner_exec_count;
 
+void elish_task_hold_trace(int pid, const char *event, int result, int holds)
+{
+    static unsigned count;
+    if (pid <= 0 || __atomic_fetch_add(&count, 1u, __ATOMIC_RELAXED) >= 4096) return;
+    uint64_t uptime;
+    absolutetime_to_nanoseconds(mach_absolute_time(), &uptime);
+    char text[144];
+    int length = snprintf(text, sizeof(text), "ELISH APP: boot-ms=%llu event=%s pid=%d caller=%d rc=%d holds=%d\n",
+        (unsigned long long)(uptime / NSEC_PER_MSEC), event, pid, proc_selfpid(), result, holds);
+    if (length > 0 && (size_t)length < sizeof(text)) {
+        (void)qcom_usb_debug_enqueue(text, (size_t)length);
+    }
+}
+
 static bool elish_owner_watch_ui(const char *name)
 {
     return strcmp(name, "Setup") == 0 || strcmp(name, "PreBoard") == 0 ||
@@ -203,16 +505,89 @@ void elish_owner_exec(int pid, const char *name, const char *stage)
     char text[128];
     int length;
     if (!stage || !name || strcmp(stage, "exec process signature accepted") != 0) return;
-    if (__atomic_fetch_add(&elish_owner_exec_count, 1u, __ATOMIC_RELAXED) >= 300 &&
+    if (__atomic_fetch_add(&elish_owner_exec_count, 1u, __ATOMIC_RELAXED) >= 2000 &&
         !elish_owner_watch_ui(name)) return;
-    length = snprintf(text, sizeof(text), "ELISH OWNER: exec pid=%d name=%s\n", pid, name);
+    uint64_t uptime;
+    absolutetime_to_nanoseconds(mach_absolute_time(), &uptime);
+    length = snprintf(text, sizeof(text), "ELISH OWNER: exec pid=%d name=%s boot-ms=%llu\n",
+        pid, name, (unsigned long long)(uptime / NSEC_PER_MSEC));
     if (length > 0 && (size_t)length < sizeof(text)) {
-        (void)qcom_usb_debug_write(text, (size_t)length);
-        (void)qcom_usb_debug_wait_drained(200);
+        /* Keep USB drain latency out of app launch. */
+        (void)qcom_usb_debug_enqueue(text, (size_t)length);
     }
 }
 
 static volatile unsigned elish_owner_exit_count;
+extern unsigned int elish_owner_shared_region_slide(void);
+extern int copyinstr(user_addr_t, void *, size_t, size_t *);
+
+void elish_radio_trace(const char *operation, const char *name, const char *detail, int error)
+{
+    static unsigned samples;
+    if (__atomic_fetch_add(&samples, 1u, __ATOMIC_RELAXED) >= 96) return;
+
+    char text[160];
+    int length = snprintf(text, sizeof(text), "ELISH RADIO: %s pid=%d name=%s detail=%s err=%d\n",
+        operation, proc_selfpid(), name, detail, error);
+    if (length > 0 && (size_t)length < sizeof(text)) {
+        /* Leave controller polling to the USB worker. */
+        (void)qcom_usb_debug_enqueue(text, (size_t)length);
+    }
+}
+
+/* Observe the failed request after VFS releases the directory vnodes, as in umi. */
+void elish_owner_mkdir_error(user_addr_t path_address, int fd, int error)
+{
+    static unsigned springboard_samples, backboard_samples, lsd_samples;
+    unsigned *samples;
+    char name[32];
+    proc_selfname(name, sizeof(name));
+    if (strcmp(name, "SpringBoard") == 0) samples = &springboard_samples;
+    else if (strcmp(name, "backboardd") == 0) samples = &backboard_samples;
+    else if (strcmp(name, "lsd") == 0) samples = &lsd_samples;
+    else return;
+    if (__atomic_fetch_add(samples, 1u, __ATOMIC_RELAXED) >= 24) return;
+
+    char path[512], text[640];
+    size_t copied;
+    int copy_error = copyinstr(path_address, path, sizeof(path), &copied);
+    if (copy_error) path[0] = '\0';
+    for (size_t i = 0; path[i]; ++i) {
+        if ((unsigned char)path[i] < ' ' || path[i] == 127) path[i] = '?';
+    }
+    int length = snprintf(text, sizeof(text), "ELISH OWNER: mkdir pid=%d name=%s fd=%d err=%d patherr=%d path=%s\n",
+        proc_selfpid(), name, fd, error, copy_error, path);
+    if (length > 0 && (size_t)length < sizeof(text)) {
+        (void)qcom_usb_debug_enqueue(text, (size_t)length);
+    }
+}
+
+static void elish_owner_fault_stack(int pid, const char *name, const char *reason)
+{
+    static unsigned lsd_samples, backboard_samples, springboard_samples;
+    unsigned *samples;
+    if (strcmp(name, "lsd") == 0) samples = &lsd_samples;
+    else if (strcmp(name, "backboardd") == 0) samples = &backboard_samples;
+    else if (strcmp(name, "SpringBoard") == 0) samples = &springboard_samples;
+    else return;
+    if (pid != proc_selfpid() || !ml_get_interrupts_enabled()) return;
+    if (__atomic_fetch_add(samples, 1u, __ATOMIC_RELAXED) >= 4) return;
+
+    uintptr_t frames[16];
+    struct backtrace_user_info info = {0};
+    unsigned count = backtrace_user(frames, sizeof(frames) / sizeof(frames[0]), NULL, &info);
+    char text[480];
+    int length = snprintf(text, sizeof(text), "ELISH OWNER: %s stack pid=%d name=%s slide=0x%x frames=%u err=%d:",
+        reason, pid, name, elish_owner_shared_region_slide(), count, info.btui_error);
+    for (unsigned i = 0; i < count && length > 0 && length < (int)sizeof(text); ++i) {
+        length += snprintf(text + length, sizeof(text) - (size_t)length, " 0x%llx", (unsigned long long)frames[i]);
+    }
+    if (length > 0 && length < (int)sizeof(text)) {
+        text[length++] = '\n';
+        (void)qcom_usb_debug_write(text, (size_t)length);
+        (void)qcom_usb_debug_wait_drained(200);
+    }
+}
 
 void elish_owner_exit(int pid, const char *name, int rv, unsigned ns, uint64_t code)
 {
@@ -227,11 +602,10 @@ void elish_owner_exit(int pid, const char *name, int rv, unsigned ns, uint64_t c
         (void)qcom_usb_debug_write(text, (size_t)length);
         (void)qcom_usb_debug_wait_drained(200);
     }
+    if (!exited && status == SIGABRT) elish_owner_fault_stack(pid, name, "SIGABRT");
 }
 
 static volatile unsigned elish_owner_breakpoint_count, elish_owner_abort_count;
-
-extern unsigned int elish_owner_shared_region_slide(void);
 
 static void elish_owner_user_report(const char *kind, void *state, unsigned esr, unsigned long long fault)
 {
@@ -254,6 +628,9 @@ static void elish_owner_user_report(const char *kind, void *state, unsigned esr,
         (void)qcom_usb_debug_write(text, (size_t)length);
         (void)qcom_usb_debug_wait_drained(200);
     }
+    /* CoreImage can branch through a null GL dispatch slot after the Setup transition. */
+    if (!pc && !fault && (esr >> 26) == 0x20 && strcmp(name, "SpringBoard") == 0)
+        elish_owner_fault_stack(proc_getpid(p), name, "NULL instruction fetch");
 }
 
 /* Called from sleh.c for a user breakpoint; a bounded sample, not a hot path. */
