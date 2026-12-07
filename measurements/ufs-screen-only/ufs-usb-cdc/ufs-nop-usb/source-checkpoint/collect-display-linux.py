@@ -10,23 +10,27 @@ capture_dir, port_name, *args = sys.argv[1:]
 board = Path(capture_dir)
 locate = runpy.run_path(str(board / "capture.py"))
 devices, attribute = locate["DEVICES"], locate["attribute"]
-port = devices / port_name
-if port.parent != devices:
-    raise SystemExit("Provide the elish USB port name, without a path")
 script = board / ".cache/usb-source/scripts/collect-xnu-usb.py"
 main = runpy.run_path(str(script))["main"]
 
 
 def find(serial, wait, observations=None, should_stop=None):
     deadline = time.monotonic() + wait
+    preferred = devices / port_name
     node = None
     while time.monotonic() < deadline:
         if should_stop and should_stop():
             raise main.__globals__["CaptureStopped"]()
-        identity = tuple(attribute(port, name) for name in ("idVendor", "idProduct", "serial"))
-        if identity == ("1209", "316d", serial):
-            endpoints = [node for interface in devices.glob(port.name + ":*")
-                         for node in interface.glob("tty/ttyACM*")]
+        candidates = [preferred]
+        candidates += [p for p in devices.iterdir() if p.name != port_name and ":" not in p.name]
+        for port in candidates:
+            if not port.is_dir():
+                continue
+            identity = tuple(attribute(port, name) for name in ("idVendor", "idProduct", "serial"))
+            if identity != ("1209", "316d", serial):
+                continue
+            endpoints = [item for interface in devices.glob(port.name + ":*")
+                         for item in interface.glob("tty/ttyACM*")]
             if len(endpoints) == 1:
                 node = Path("/dev") / endpoints[0].name
                 if os.access(node, os.R_OK | os.W_OK):

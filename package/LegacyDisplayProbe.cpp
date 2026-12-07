@@ -46,6 +46,13 @@ static IOService *pendingLegacyDisplay;
 static IOService *activeGOPPresenter, *activeGOPNub;
 
 extern "C" {
+// No Wi-Fi archive is linked in this build; the display probe and the CDC/radio modules still
+// reference these, so provide inert definitions rather than dropping the radio probes.
+#ifndef ELISH_WIFI_ARCHIVE
+volatile uint32_t t970_wifi_stats[28];
+volatile int32_t t970_muic[8];
+void elish_wifi_start(void) {}
+#endif
 #if ELISH_NATIVE_TOUCH
 void native_touch_probe(void);
 #endif

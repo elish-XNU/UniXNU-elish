@@ -122,7 +122,8 @@ while i < len(cxx_recipe['arguments']):
     i += 1
 command += ['-I', str(Path('.cache/xnu-work/osfmk')), '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
             '-Wno-unnecessary-virtual-specifier', '-Wno-c99-designator', '-Wno-reorder-init-list',
-            '-Wno-deprecated-enum-enum-conversion', '-Wno-overloaded-virtual']
+            '-Wno-deprecated-enum-enum-conversion', '-Wno-overloaded-virtual',
+            '-Wno-missing-designated-field-initializers', '-Wno-unsafe-buffer-usage']
 result = subprocess.run(command, cwd=cxx_recipe['directory'], capture_output=True, text=True)
 if result.returncode:
     sys.exit('NativeAdrenoAccelerator.cpp:\n' + result.stderr[-2500:])

@@ -402,6 +402,8 @@ if dsp_ref:
 cpu_ref = os.environ.get('ELISH_CPU_DVFS_REF')
 if cpu_ref:
 	command.append('-DELISH_NATIVE_DVFS=1')
+if os.environ.get('ELISH_WIFI_ARCHIVE'):
+    command.append('-DELISH_WIFI_ARCHIVE=1')
 run(command, cwd=record['directory'])
 (OUT / 'probe-compile-command.json').write_text(json.dumps(command, indent=2) + '\n')
 
@@ -428,7 +430,10 @@ qbt_inc = []
 for name in ('include', 'src', 'shim', 'out/linux'):
 	qbt_inc += ['-I', str(qbt / name)]
 radio_objects = []
-for name in ('T970WifiProbe', 'T970Bluetooth', 'ElishRadioRpmh'):
+radio_names = ['T970Bluetooth', 'ElishRadioRpmh']
+if os.environ.get('ELISH_WIFI_ARCHIVE'):
+    radio_names.insert(0, 'T970WifiProbe')
+for name in radio_names:
 	obj = OUT / (name + '.o')
 	radio_command = [str(radio / (name + '.cpp')) if str(x) == str(probe_source) else
 	                 str(obj) if str(x) == str(probe_obj) else x for x in command]

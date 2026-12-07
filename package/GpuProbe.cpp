@@ -552,7 +552,7 @@ void gxOn() {
 // Mode 9. GPU register access for NativeAdreno (dword indices) through the GPU window.
 extern "C" {
 extern volatile uint32_t native_adreno_readonly_imports_owned;
-extern volatile uint32_t native_adreno_owned_coherent;
+volatile uint32_t native_adreno_owned_coherent;
 extern volatile uint32_t native_adreno_io_coherent;
 extern volatile uint32_t native_adreno_smmu_coherent_walk, native_adreno_wc_enabled, native_adreno_written_imports_owned,
     native_adreno_pool_mib;

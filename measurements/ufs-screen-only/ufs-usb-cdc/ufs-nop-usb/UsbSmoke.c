@@ -39,7 +39,7 @@ extern volatile uint64_t native_legacy_transfer_bytes;
 extern volatile uint32_t native_legacy_formats[10];
 extern volatile uint64_t native_legacy_early_failures, native_legacy_swap_timeouts;
 extern volatile uint64_t native_legacy_copy_sum, native_legacy_copy_max;
-extern volatile uint64_t native_legacy_vsync_events[6], native_gop_gpu_completions;
+extern volatile uint64_t native_legacy_vsync_events[6], native_gop_gpu_completions, native_gop_gpu_abandoned;
 extern volatile unsigned native_legacy_vsync_hz;
 #endif
 #if ELISH_GPU_TRACE
@@ -408,7 +408,7 @@ static void elish_screenshot_worker(void *arg, wait_result_t result)
 #if ELISH_LEGACY_DISPLAY_TRACE
                     char text[512];
                     int length = snprintf(text, sizeof(text),
-                        "ELISH SWAP: at=%us accepted=%u rejected=%u retired=%u BGRA=%u &BGA=%u RGhA=%u bad-format=%u last-bad=%08x direct=%u gpu=%u/%u cpu=%u/%u copy-ticks=%llu/%llu gpu-fail=%llu timeout=%llu gpu-done=%llu vsync-hz=%u started=%llu armed=%llu idle=%llu sent=%llu late=%llu refresh=%llu\n",
+                        "ELISH SWAP: at=%us accepted=%u rejected=%u retired=%u BGRA=%u &BGA=%u RGhA=%u bad-format=%u last-bad=%08x direct=%u gpu=%u/%u cpu=%u/%u copy-ticks=%llu/%llu gpu-fail=%llu timeout=%llu gpu-done=%llu abandoned=%llu vsync-hz=%u started=%llu armed=%llu idle=%llu sent=%llu late=%llu refresh=%llu\n",
                         seconds, native_legacy_swap_accepted_count, native_legacy_swap_rejected_count,
                         native_legacy_retirement_calls, native_legacy_formats[0], native_legacy_formats[1],
                         native_legacy_formats[2], native_legacy_formats[3], native_legacy_formats[4],
@@ -416,7 +416,7 @@ static void elish_screenshot_worker(void *arg, wait_result_t result)
                         native_legacy_formats[8], native_legacy_formats[9],
                         (unsigned long long)native_legacy_copy_sum, (unsigned long long)native_legacy_copy_max,
                         (unsigned long long)native_legacy_early_failures, (unsigned long long)native_legacy_swap_timeouts,
-                        (unsigned long long)native_gop_gpu_completions, native_legacy_vsync_hz,
+                        (unsigned long long)native_gop_gpu_completions, (unsigned long long)native_gop_gpu_abandoned, native_legacy_vsync_hz,
                         (unsigned long long)native_legacy_vsync_events[4], (unsigned long long)native_legacy_vsync_events[0],
                         (unsigned long long)native_legacy_vsync_events[2], (unsigned long long)native_legacy_vsync_events[1],
                         (unsigned long long)native_legacy_vsync_events[3], (unsigned long long)native_legacy_vsync_events[5]);
