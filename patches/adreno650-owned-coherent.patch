@@ -1,0 +1,36 @@
+diff --git a/NativeAdrenoABI.h b/NativeAdrenoABI.h
+index 4e38f10..3dfd6c0 100644
+--- a/NativeAdrenoABI.h
++++ b/NativeAdrenoABI.h
+@@ -41,7 +41,8 @@ struct NativeAdrenoAbiParams {
+     uint64_t max_bo_bytes;
+ };
+ enum {
+-    NativeAdrenoParamsHostImport = 1  /* BoImport pins the caller's own pages (an IOSurface's) as a BO */
++    NativeAdrenoParamsHostImport = 1,  /* BoImport pins the caller's own pages (an IOSurface's) as a BO */
++    NativeAdrenoParamsOwnedCoherent = 2 /* own BOs are CPU-cacheable and GPU write-back: advertise the HOST_CACHED memory type */
+ };
+ struct NativeAdrenoAbiBoAlloc {
+     uint64_t bytes;               /* 4KiB multiple, <= max_bo_bytes */
+diff --git a/NativeAdrenoUserClient.cpp b/NativeAdrenoUserClient.cpp
+index b27b05a..8fa5a32 100644
+--- a/NativeAdrenoUserClient.cpp
++++ b/NativeAdrenoUserClient.cpp
+@@ -18,6 +18,8 @@ static void noteImportState(uint64_t handle,uint64_t state)
+     for(unsigned i=0;i<8;++i)if(native_adreno_import_live[3+i*4+2]==handle) {native_adreno_import_live[3+i*4+3]=state;return;}
+ }
+ extern "C" volatile uint32_t native_adreno_io_coherent;
++extern "C" volatile uint32_t native_adreno_owned_coherent;
++static bool ownedCoherent() {return native_adreno_owned_coherent && native_adreno_io_coherent;}
+ /* Per kernel method: [method][0] calls, [1] calls that returned non-zero, [2] last status, [3] total time (us, 32-bit). Method numbers are the ABI's (1..16). */
+ extern "C" {extern uint64_t (*native_adreno_vm_now_us)(void);volatile uint32_t native_adreno_method_stats[20][4];volatile uint32_t native_adreno_map_fail[7][2];}
+ static void noteImport(IOReturn status,uint32_t stage,uint64_t bytes,uint64_t address)
+@@ -154,7 +156,7 @@ IOReturn NativeAdrenoUserClient::query(NativeAdrenoAbiParams *params)
+     if(!open_)return kIOReturnNotReady;
+     params->abi_version=NativeAdrenoAbiVersion;
+     params->input_bits=input_bits_;params->output_bits=output_bits_;
+-    params->flags=NativeAdrenoParamsHostImport;params->max_bo_bytes=UINT64_C(1)<<NativeAdrenoAbiMaxBoBytesShift;
++    params->flags=NativeAdrenoParamsHostImport|(ownedCoherent()?NativeAdrenoParamsOwnedCoherent:0u);params->max_bo_bytes=UINT64_C(1)<<NativeAdrenoAbiMaxBoBytesShift;
+     return kIOReturnSuccess;
+ }
+ /* Per client slot (4, the kernel's own client last): [0] live objects now, [1] their peak, [2] refused BoAllocs, [3] last refusal status,

@@ -22,7 +22,8 @@ def find(serial, wait, observations=None, should_stop=None):
         if should_stop and should_stop():
             raise main.__globals__["CaptureStopped"]()
         candidates = [preferred]
-        candidates += [p for p in devices.iterdir() if p.name != port_name and ":" not in p.name]
+        if os.environ.get("ELISH_CDC_ANY_PORT") == "1":
+            candidates += [p for p in devices.iterdir() if p.name != port_name and ":" not in p.name]
         for port in candidates:
             if not port.is_dir():
                 continue
