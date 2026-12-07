@@ -184,7 +184,7 @@ bool startGeniEndpoint(GeniEndpoint &endpoint, void *clocks, unsigned se, uint32
     return true;
 }
 
-void probeDirectChargers() {
+__attribute__((unused)) void probeDirectChargers() {
     unsigned enabled = 0;
     if (!PE_parse_boot_argn("elish-direct-charge-probe", &enabled, sizeof(enabled)) || enabled != 1) return;
 
