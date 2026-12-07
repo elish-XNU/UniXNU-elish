@@ -1,0 +1,57 @@
+--- a/osfmk/kern/task.c
++++ b/osfmk/kern/task.c
+@@ -3926,6 +3926,15 @@
+ #define TASK_HOLD_LEGACY        2
+ #define TASK_HOLD_LEGACY_ALL    3
+ 
++static void
++elish_trace_task_hold(task_t task, const char *event, kern_return_t result, int holds)
++{
++	extern void elish_task_hold_trace(int, const char *, int, int) __attribute__((weak_import));
++	if (elish_task_hold_trace) {
++		elish_task_hold_trace(task_pid(task), event, result, holds);
++	}
++}
++
+ static kern_return_t
+ place_task_hold(
+ 	task_t task,
+@@ -4199,6 +4208,8 @@ task_suspend_internal(task_t task)
+ 
+ 	task_lock(task);
+ 	kr = task_suspend_internal_locked(task);
++	int holds = task->user_stop_count;
+ 	task_unlock(task);
++	elish_trace_task_hold(task, "token-hold", kr, holds);
+ 	return kr;
+ }
+@@ -4279,6 +4290,8 @@ task_resume_internal(
+ 
+ 	task_lock(task);
+ 	kr = task_resume_internal_locked(task);
++	int holds = task->user_stop_count;
+ 	task_unlock(task);
++	elish_trace_task_hold(task, "token-release", kr, holds);
+ 	return kr;
+ }
+@@ -4404,6 +4417,8 @@ task_pidsuspend(
+ 	task_lock(task);
+ 
+ 	kr = task_pidsuspend_locked(task);
++	int holds = task->user_stop_count;
+ 
+ 	task_unlock(task);
++	elish_trace_task_hold(task, "pid-hold", kr, holds);
+ 
+@@ -4447,8 +4462,11 @@ task_pidresume(
+ 
+ 	kr = release_task_hold(task, TASK_HOLD_PIDSUSPEND);
++	int holds = task->user_stop_count;
+ 
+ 	task_unlock(task);
++	elish_trace_task_hold(task, "pid-release", kr, holds);
+ 
+ 	if ((KERN_SUCCESS == kr) && task->message_app_suspended) {
+ 		iokit_task_app_suspended_changed(task);
++		elish_trace_task_hold(task, "iokit-resumed", kr, holds);
+ 	}

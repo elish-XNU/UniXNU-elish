@@ -1,0 +1,40 @@
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -4070,6 +4070,9 @@ is_io_registry_entry_set_properties
+ 	vm_offset_t         data;
+ 	vm_map_offset_t     map_data;
+ 
++#if defined(XNU_ELISH_OWNER_TRACE)
++	bool deniedByMac = false;
++#endif
+ 	CHECK( IORegistryEntry, registry_entry, entry );
+ 
+ 	if (propertiesCnt > sizeof(io_struct_inband_t) * 1024) {
+@@ -4097,6 +4100,9 @@ is_io_registry_entry_set_properties
+ 		    && 0 != mac_iokit_check_set_properties(kauth_cred_get(),
+ 		    registry_entry, obj)) {
+ 			res = kIOReturnNotPermitted;
++#if defined(XNU_ELISH_OWNER_TRACE)
++			deniedByMac = true;
++#endif
+ 		}
+ #endif
+ 		else {
+@@ -4158,6 +4164,17 @@ is_io_registry_entry_set_properties
+ 			OSSafeReleaseNULL(allowable);
+ 		}
++#if defined(XNU_ELISH_OWNER_TRACE)
++		extern void elish_backlight_properties_trace(unsigned, unsigned, int, const char *, bool) __attribute__((weak_import));
++		if (elish_backlight_properties_trace && entry->getProperty("backlight-control") == kOSBooleanTrue) {
++			OSDictionary *properties = OSDynamicCast(OSDictionary, obj);
++			unsigned keys = properties && properties->getObject("brightness") ? 1u : 0u;
++			if (properties && properties->getObject("FadePeriod")) {
++				keys |= 2u;
++			}
++			elish_backlight_properties_trace(keys, res, proc_selfpid(), entry->getName(), deniedByMac);
++		}
++#endif
+ 		if (obj) {
+ 			obj->release();
+ 		}
+ 

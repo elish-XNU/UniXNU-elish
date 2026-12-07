@@ -1,0 +1,27 @@
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -6470,6 +6470,10 @@ is_io_service_match_property_table_ool
+ }
+ } /* extern "C" */
+ 
++#if defined(XNU_ELISH_OWNER_TRACE)
++extern "C" void elish_display_vsync_client_trace(unsigned, unsigned) __attribute__((weak_import));
++#endif
++
+ IOReturn
+ IOUserClient::callExternalMethod(uint32_t selector, IOExternalMethodArguments * args)
+ {
+@@ -6483,6 +6487,13 @@ IOUserClient::callExternalMethod
+ 	}
+ 	ipcExit(defaultLocking ? (defaultLockingSingleThreadExternalMethod ? kIPCLockWrite : kIPCLockRead) : kIPCLockNone);
+ 
++#if defined(XNU_ELISH_OWNER_TRACE)
++	if (selector == 72 && elish_display_vsync_client_trace &&
++	    strcmp(getMetaClass()->getClassName(), "IOMobileFramebufferUserClient") == 0) {
++		elish_display_vsync_client_trace(args->asyncReferenceCount, ret);
++	}
++#endif
++
+ 	return ret;
+ }
+ 

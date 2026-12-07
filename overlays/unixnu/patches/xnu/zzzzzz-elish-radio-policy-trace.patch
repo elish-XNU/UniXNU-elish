@@ -1,0 +1,58 @@
+--- a/security/mac_vfs.c
++++ b/security/mac_vfs.c
+@@ -1232,6 +1232,19 @@ mac_vnode_check_exec(vfs_context_t ctx, struct vnode *vp,
+     struct image_params *imgp)
+ {
+ 	kauth_cred_t cred;
+ 	int error = 0;
++#if defined(XNU_ELISH_OWNER_TRACE)
++	extern void elish_radio_trace(const char *, const char *, const char *, int);
++	const char *radio_service = NULL;
++	const struct componentname *component = &imgp->ip_ndp->ni_cnd;
++	const char *name = component->cn_nameptr;
++	if (name && component->cn_namelen == sizeof("unixnu-wpa_supplicant") - 1 &&
++	    memcmp(name, "unixnu-wpa_supplicant", sizeof("unixnu-wpa_supplicant") - 1) == 0) {
++		radio_service = "org.unixnu.wifi.supplicant";
++	} else if (name && component->cn_namelen == sizeof("BlueTool") - 1 &&
++	    memcmp(name, "BlueTool", sizeof("BlueTool") - 1) == 0) {
++		radio_service = "BlueTool";
++	}
++#endif
+ 
+ #if SECURITY_MAC_CHECK_ENFORCE
+@@ -1267,9 +1280,14 @@ mac_vnode_check_exec(vfs_context_t ctx, struct vnode *vp,
+ 			size_t spawnattrlen = 0;
+ 			void *spawnattr = exec_spawnattr_getmacpolicyinfo(&imgp->ip_px_smpx, mpc->mpc_name, &spawnattrlen);
+ 
+-			error = mac_error_select(
+-				hook(cred,
++			int policy_error = hook(cred,
+ 				vp, imgp->ip_scriptvp, mac_vnode_label(vp), imgp->ip_scriptlabelp,
+ 				imgp->ip_execlabelp, &imgp->ip_ndp->ni_cnd, &imgp->ip_csflags,
+-				spawnattr, spawnattrlen), error);
++				spawnattr, spawnattrlen);
++#if defined(XNU_ELISH_OWNER_TRACE)
++			if (policy_error && radio_service) {
++				elish_radio_trace("exec-policy", radio_service, mpc->mpc_name, policy_error);
++			}
++#endif
++			error = mac_error_select(policy_error, error);
+ 		}
+@@ -1288,9 +1306,14 @@ mac_vnode_check_exec(vfs_context_t ctx, struct vnode *vp,
+ 				size_t spawnattrlen = 0;
+ 				void *spawnattr = exec_spawnattr_getmacpolicyinfo(&imgp->ip_px_smpx, mpc->mpc_name, &spawnattrlen);
+ 
+-				error = mac_error_select(
+-					hook(cred,
++				int policy_error = hook(cred,
+ 					vp, imgp->ip_scriptvp, mac_vnode_label(vp), imgp->ip_scriptlabelp,
+ 					imgp->ip_execlabelp, &imgp->ip_ndp->ni_cnd, &imgp->ip_csflags,
+-					spawnattr, spawnattrlen), error);
++					spawnattr, spawnattrlen);
++#if defined(XNU_ELISH_OWNER_TRACE)
++				if (policy_error && radio_service) {
++					elish_radio_trace("exec-policy", radio_service, mpc->mpc_name, policy_error);
++				}
++#endif
++				error = mac_error_select(policy_error, error);
+ 			}
