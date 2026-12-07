@@ -39,6 +39,13 @@ fi
 if [[ ${ELISH_DISPLAY_CAPTURE:-0} == 1 ]]; then
     extra_args+=(--kernel-arg offline-screenshot=1)
 fi
+if [[ -n ${ELISH_UI_TRACE_SOURCE:-} ]]; then
+    extra_args+=(--kernel-arg "boot-ui-focus3=${ELISH_UI_TRACE_FOCUS3:-budd}"
+                 --kernel-arg "boot-ui-focus4=${ELISH_UI_TRACE_FOCUS4:-chronod}")
+    if [[ -n ${ELISH_UI_TRACE_FOCUS:-} ]]; then
+        extra_args+=(--kernel-arg "boot-ui-focus=$ELISH_UI_TRACE_FOCUS")
+    fi
+fi
 if [[ ${ELISH_LEGACY_DISPLAY:-0} == 1 ]]; then
     extra_args+=(--kernel-arg offline-mobile-graphics-load=1 --kernel-arg offline-legacy-pm=1
                  --kernel-arg offline-legacy-register=1 --kernel-arg offline-legacy-gop=1
@@ -47,7 +54,46 @@ if [[ ${ELISH_LEGACY_DISPLAY:-0} == 1 ]]; then
                  --kernel-arg offline-legacy-verdict=1)
 fi
 if [[ ${ELISH_GPU:-0} == 1 ]]; then
-    extra_args+=(--kernel-arg pipa-gpu=12 --kernel-arg sheng-fb-gpu=1)
+    extra_args+=(--kernel-arg pipa-gpu=12 --kernel-arg fb-gpu=1)
+fi
+if [[ -n ${ELISH_GENI_I2C_SOURCE:-} ]]; then
+    [[ ${ELISH_LEGACY_DISPLAY:-0} == 1 && -f $ELISH_GENI_I2C_SOURCE && -f ${ELISH_GENI_I2C_SOURCE%.c}.h ]] || {
+        echo 'Backlight requires ELISH_LEGACY_DISPLAY=1 and the UniXNU-sheng GeniI2c.c/.h pair' >&2
+        exit 1
+    }
+    export ELISH_GENI_I2C_SOURCE=$(realpath -- "$ELISH_GENI_I2C_SOURCE")
+    # Off by default: the service's boot-time engine bring-up/worker hangs the kernel within minutes (build-105/106, 101 too);
+    # the battery and speaker-amp probes in the same file are unaffected. ELISH_BACKLIGHT=1 re-enables it while that is fixed.
+    extra_args+=(--kernel-arg "elish-backlight=${ELISH_BACKLIGHT:-0}")
+fi
+if [[ -n ${ELISH_DSP_REF:-} ]]; then
+    [[ ${ELISH_LEGACY_DISPLAY:-0} == 1 && -d $ELISH_DSP_REF ]] || {
+        echo 'DSP survey requires ELISH_LEGACY_DISPLAY=1 and the UniXNU-gts7xlwifi checkout' >&2
+        exit 1
+    }
+    export ELISH_DSP_REF=$(realpath -- "$ELISH_DSP_REF")
+    adsp_mode=${ELISH_ADSP_MODE:-1}
+    if [[ $adsp_mode != 1 && $adsp_mode != 2 ]]; then
+        echo 'ELISH_ADSP_MODE must be 1 (survey) or 2 (start ADSP)' >&2
+        exit 2
+    fi
+    extra_args+=(--kernel-arg "t970-adsp=$adsp_mode" --kernel-arg t970-sensors=1)
+fi
+if [[ ${ELISH_KEY_STORE:-0} == 1 ]]; then
+    [[ ${ELISH_LEGACY_DISPLAY:-0} == 1 ]] || { echo 'ELISH_KEY_STORE requires ELISH_LEGACY_DISPLAY=1' >&2; exit 1; }
+    # offline-key-events publishes the AppleKeyStore notification service; aks lets its user
+    # client answer the state queries on this board, which has no SEP.
+    extra_args+=(--kernel-arg offline-key-events=1 --kernel-arg aks=1)
+fi
+if [[ -n ${ELISH_TOUCH_STOCK_BOOT:-} ]]; then
+    [[ ${ELISH_LEGACY_DISPLAY:-0} == 1 ]] || { echo 'Touch requires ELISH_LEGACY_DISPLAY=1' >&2; exit 1; }
+    : "${ELISH_TOUCH_REFS:?set ELISH_TOUCH_REFS to the directory of pinned touch repositories}"
+    extra_args+=(--kernel-arg elish-touch=5 --kernel-arg offline-hid-input=1
+                 --kernel-arg offline-hid-home=1 --kernel-arg sheng-touch-hid=1)
+fi
+if [[ -n ${ELISH_RADIO_ARGS:-} ]]; then
+    read -r -a radio_args <<< "$ELISH_RADIO_ARGS"
+    extra_args+=("${radio_args[@]}")
 fi
 root=$(dirname -- "$(realpath -- "$out/device/drivers")")
 p="$root/measurements/ufs-screen-only"
@@ -67,11 +113,22 @@ sandbox=(bwrap --dev-bind / / --overlay-src /usr/bin --overlay-src "$out/.cache/
 import json, os, runpy, subprocess, sys
 from pathlib import Path
 module, record, out = map(Path, sys.argv[1:])
-flags, cwd = runpy.run_path(str(module/'scripts/build.py'))['compile_flags'](json.loads(record.read_text().rstrip().rstrip(',')))
+compile_flags = runpy.run_path(str(module/'scripts/build.py'))['compile_flags']
+flags, cwd = compile_flags(json.loads(record.read_text().rstrip().rstrip(',')))
 flags += ['-DELISH_OWNER_ROOT_TRACE=' + ('1' if os.environ.get('ELISH_ROOT_POLICY_ARCHIVE') else '0')]
 flags += ['-DELISH_OWNER_DATA_TRACE=' + ('1' if os.environ.get('ELISH_OWNER_DATA_SEED') else '0')]
 flags += ['-DELISH_LEGACY_DISPLAY_TRACE=' + ('1' if os.environ.get('ELISH_LEGACY_DISPLAY') == '1' else '0')]
 flags += ['-DELISH_GPU_TRACE=' + ('1' if os.environ.get('ELISH_GPU') == '1' else '0')]
+flags += ['-DELISH_DSP_TRACE=' + ('1' if os.environ.get('ELISH_DSP_REF') else '0')]
+trace = os.environ.get('ELISH_UI_TRACE_SOURCE')
+if trace:
+    trace = Path(trace).resolve(strict=True)
+    flags += ['-DELISH_UI_TRACE=1', '-DUMI_RUNTIME_TRACE=1', '-I'+str(trace)]
+    task_record = record.parents[2]/'osfmk/DEVELOPMENT/task.o.json'
+    task_flags, task_cwd = compile_flags(json.loads(task_record.read_text().rstrip().rstrip(',')))
+    for name in ('BootProcessProbe', 'BootUiTraceProbe'):
+        subprocess.run(task_flags + ['-DUMI_RUNTIME_TRACE=1', '-c', str(trace/(name+'.c')),
+                                     '-o', str(out/(name+'.o'))], cwd=task_cwd, check=True)
 subprocess.run(flags + ['-I'+str(module/'include'), '-c', str(out/'UsbSmoke.c'), '-o', str(out/'UsbSmoke.o')], cwd=cwd, check=True)
 PY
 
@@ -89,6 +146,12 @@ original = 'CONFIG_XNU_EXTRA_LD_ARCHIVES="{tree}/build/link-stubs/libLinkStubs.a
 contents = config.read_text()
 assert contents.count(original) == 1
 inputs = f'{out}/UsbSmoke.o -Wl,-force_load,{out}/.cache/qud/libQcomXnuUsbDebug.a'
+if os.environ.get('ELISH_UI_TRACE_SOURCE'):
+    inputs += f' {out}/BootProcessProbe.o {out}/BootUiTraceProbe.o'
+wifi = os.environ.get('ELISH_WIFI_ARCHIVE')
+if wifi:
+    assert Path(wifi).is_file(), wifi
+    inputs += f' -Wl,-force_load,{wifi}'
 contents = contents.replace(original, f'{original[:-1]} {inputs}"')
 owner = os.environ.get('ELISH_ROOT_POLICY_ARCHIVE')
 if owner:
@@ -126,6 +189,21 @@ if [[ ${ELISH_GPU:-0} == 1 ]]; then
 fi
 trust_args=(--trust-cache "$p/trustcache.bin")
 addon_args=()
+if [[ -n ${ELISH_DSP_FIRMWARE_DIR:-} ]]; then
+    : "${ELISH_DSP_REF:?DSP firmware needs ELISH_DSP_REF}"
+    : "${ELISH_GPU_ADDON:?DSP firmware needs ELISH_GPU_ADDON}"
+    stage="$result/dsp-firmware"
+    mkdir -p -- "$stage/adsp" "$stage/slpi"
+    install -m 0644 -- "$ELISH_DSP_FIRMWARE_DIR/adsp.mbn" "$stage/adsp/adsp.mbn"
+    install -m 0644 -- "$ELISH_DSP_FIRMWARE_DIR/slpi.mbn" "$stage/slpi/slpi.mbn"
+    (cd "$stage" && sha256sum -c <<'EOF'
+73dbebc3bd63887a0bad1b62c6e93b8d82d9429663c51c5a0344257b04a39696  adsp/adsp.mbn
+628818315968d2c96867b9366eddf7453610b5a6ec8b77d6f4f91fc9dec34b5b  slpi/slpi.mbn
+EOF
+    )
+    python3 "$root/UniXNU/scripts/addon-add-dir.py" "$ELISH_GPU_ADDON" "$result/dsp.gpuaddon" firmware "$stage"
+    ELISH_GPU_ADDON="$result/dsp.gpuaddon"
+fi
 if [[ -n ${ELISH_GPU_ADDON:-} ]]; then
     trust_args=(--owner-trust-cache "${ELISH_OWNER_TRUST_BUNDLE:?set ELISH_OWNER_TRUST_BUNDLE}")
     addon_args=(--gpu-addon "$ELISH_GPU_ADDON")
