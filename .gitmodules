@@ -1,0 +1,3 @@
+[submodule "UniXNU"]
+	path = UniXNU
+	url = https://github.com/elish-XNU/UniXNU.git
