@@ -96,6 +96,13 @@ HOME_BUTTON_TYPE = 2             # non-mechanical; the value sheng/pipa pass thr
 # backslashes inside f-string expressions).
 ROOT_COMPATIBLE_TEXT = ROOT_COMPATIBLE.replace(b'\0', b';').decode().rstrip(';')
 DONOR_PRODUCT_NAME_TEXT = DONOR_PRODUCT_NAME.replace(b'\0', b'').decode()
+
+# Reproducible by default: this is the seed embedded in the build-132 reference image.
+# Override ELISH_ADT_RANDOM_SEED with fresh entropy when a build must not be reproducible
+# (the property seeds early boot randomness, so production images should not share it).
+DEFAULT_ADT_RANDOM_SEED = (
+    '2063952af3cb66c23502a008d7fd04a27977be1ae8c5e5e7cdecbcee6e810ed1'
+    '5d0b59ef9903f32a1abf9eb2845f83c003cd9167312fa1cde49414b450d17b72')
 BUTTON_NAMES_TEXT = BUTTON_NAMES.replace(b'\0', b';').decode().rstrip(';')
 
 # (C) The on-device measurements that are still required, with the command that
@@ -282,7 +289,7 @@ def main():
         ('#size-cells', struct.pack('<I', 2)),
     ], [
         node('chosen', [
-            ('random-seed', os.urandom(64)),
+            ('random-seed', bytes.fromhex(os.environ.get('ELISH_ADT_RANDOM_SEED', DEFAULT_ADT_RANDOM_SEED))),
             # Without these XNU never publishes IOPlatformUUID and gethostuuid() blocks forever
             # for callers (configd) that pass a zero timeout (pipa:129-132).
             *([('unique-chip-id', struct.pack('<Q', args.unique_chip_id)),

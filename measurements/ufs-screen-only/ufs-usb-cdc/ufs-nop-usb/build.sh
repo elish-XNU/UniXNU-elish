@@ -105,6 +105,9 @@ record="$p/out/elish/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/pexpert/DE
 export PATH="$host/sysroot/usr/bin:$host/unixnu-linux/llvm/bin:$host/ldid:$PATH"
 export LD_LIBRARY_PATH="$host/sysroot/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export UNIXNU_TOOLCHAIN="$host/unixnu-linux" PYTHONDONTWRITEBYTECODE=1
+# A payload-only rebuild reuses the kernel an earlier full build produced (build-130/132 did
+# this); it needs neither the compile records nor the bwrap shim overlay.
+if [[ ${ELISH_PAYLOAD_ONLY:-0} != 1 ]]; then
 # /tmp is wiped on reboot; the shim directory lives with the build so the sandbox is reproducible.
 sandbox=(bwrap --dev-bind / / --overlay-src /usr/bin --overlay-src "$out/.cache/bwrap-shims" --ro-overlay /usr/bin)
 "${sandbox[@]}" -- python3 "$module/scripts/build.py" --compile-record "$record" --soc soc/Sm8250.h \
@@ -131,6 +134,7 @@ if trace:
                                      '-o', str(out/(name+'.o'))], cwd=task_cwd, check=True)
 subprocess.run(flags + ['-I'+str(module/'include'), '-c', str(out/'UsbSmoke.c'), '-o', str(out/'UsbSmoke.o')], cwd=cwd, check=True)
 PY
+fi
 
 config="$p/out/elish/.config"
 saved_config=$(mktemp "$out/.config.XXXXXX")
@@ -215,8 +219,15 @@ if [[ -f "$linked" ]]; then
     mv -- "$linked" "$out/previous.unstripped.noctf"
 fi
 cd "$root/UniXNU"
+if [[ ${ELISH_PAYLOAD_ONLY:-0} != 1 ]]; then
 "${sandbox[@]}" -- ./unixnu build kernel -D "$device" --out "$p/out" --kernelcache "$kc" > "$result/build-kernel.log" 2>&1 || { tail -55 "$result/build-kernel.log"; exit 1; }
+fi
 grep -aFq 'ELISH XNU USB READY' "$p/out/elish/kernel/kernel.macho"
+# Reproducible payload: pin the ADT random seed and the FAT volume-label timestamp
+# (mformat honours SOURCE_DATE_EPOCH). Both are explicit inputs, overridable from the
+# environment; the defaults reproduce the build-132 reference image byte for byte.
+export ELISH_ADT_RANDOM_SEED=${ELISH_ADT_RANDOM_SEED:-2063952af3cb66c23502a008d7fd04a27977be1ae8c5e5e7cdecbcee6e810ed15d0b59ef9903f32a1abf9eb2845f83c003cd9167312fa1cde49414b450d17b72}
+export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-1796657412}
 ./unixnu build payload -D "$device" --out "$p/out" --uefi "$u" "${trust_args[@]}" --unique-chip-id 00000000000000000000000000000001 "${extra_args[@]}" "${data_args[@]}" "${addon_args[@]}" > "$result/build-payload.log" 2>&1 || { tail -35 "$result/build-payload.log"; exit 1; }
 grep -Eq "^== kernel args: .*native-ufs-probe=$probe " "$result/build-payload.log"
 mtype -i "$p/out/elish/payload/payload.img" ::/EFI/UniXNU/unixnu.toml | grep -qx 'timeout = 3'
