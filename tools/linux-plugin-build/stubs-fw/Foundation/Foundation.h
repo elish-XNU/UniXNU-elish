@@ -98,7 +98,7 @@ static inline NSUInteger NSMaxRange(NSRange r) { return r.location + r.length; }
 #define __IPHONE_OS_VERSION_MIN_REQUIRED 170000
 #endif
 #define MIN_REQUIRED 170000
-@class NSPredicate, NSCharacterSet, NSString, NSData, NSArray, NSDictionary, NSSet, NSError, NSNumber, NSURL, NSValue, NSInvocation;
+@class NSDate, NSPredicate, NSCharacterSet, NSString, NSData, NSArray, NSDictionary, NSSet, NSError, NSNumber, NSURL, NSValue, NSInvocation;
 @class NSMethodSignature, NSBundle, NSFileManager, NSProcessInfo, NSMutableData, NSMutableArray, NSMutableDictionary, NSMutableSet, NSMutableString;
 @protocol NSCopying @end
 @protocol NSMutableCopying @end
@@ -225,6 +225,10 @@ static inline NSUInteger NSMaxRange(NSRange r) { return r.location + r.length; }
 - (unsigned long long)physicalMemory; - (NSInteger)processorCount; - (NSDictionary *)environment; - (NSArray *)arguments;
 - (NSString *)operatingSystemVersionString; - (NSTimeInterval)systemUptime; - (NSString *)globallyUniqueString;
 @end
+@interface NSDate : NSObject
++ (instancetype)date; + (instancetype)dateWithTimeIntervalSince1970:(NSTimeInterval)t;
+- (NSTimeInterval)timeIntervalSinceDate:(NSDate *)d; - (NSTimeInterval)timeIntervalSince1970; - (NSComparisonResult)compare:(NSDate *)d;
+@end
 @interface NSValue : NSObject
 + (instancetype)valueWithBytes:(const void *)b objCType:(const char *)t; + (instancetype)valueWithRange:(NSRange)r;
 - (void)getValue:(void *)v; - (const char *)objCType;
@@ -274,6 +278,7 @@ static inline NSUInteger NSMaxRange(NSRange r) { return r.location + r.length; }
 typedef void NSUncaughtExceptionHandler(NSException *);
 NSUncaughtExceptionHandler *NSGetUncaughtExceptionHandler(void);
 void NSSetUncaughtExceptionHandler(NSUncaughtExceptionHandler *);
+id NSClassFromString(NSString *name);
 void NSLog(NSString *f, ...);
 NSString *NSTemporaryDirectory(void);
 NSArray *NSSearchPathForDirectoriesInDomains(NSUInteger d, NSUInteger dom, BOOL e);

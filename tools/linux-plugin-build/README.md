@@ -31,6 +31,8 @@ do not exist on iOS and the image fails to load.
 | `METAL2VULKAN` | pinned `metal2vulkan` checkout | commit in `scripts/data/gpu-metal-vulkan-inputs.json` (`87a869f7…`); the bridge script applies the recorded patches itself |
 | `BRIDGE_A` | prebuilt `libadreno_metal_bridge.a` | default `build/adreno-metal-bridge/ios/…`, produced by the full run |
 | `TURNIP_SHADERS` | dir with generated `NativeTurnipShaders.h` | optional; default `build/turnip-smoke`, generated via `glslc`/`spirv-val` |
+| `BASE_ADDON` | existing NGPUADD2 GPU addon to update | the last `.cache/inputs/addon/base-fw.bin` |
+| `ORIGINAL_TRUST` | original static/System trust bundle | `<UniXNU>/out/elish/build/original-static-system-trust/original-static-system.bundle`, SHA-256 `7416ca4f…` |
 
 Checkout: the plugin sources live in the `UniXNU` submodule and its own
 `drivers/*`, `kits/*` submodules.  In a fresh clone run
@@ -57,6 +59,79 @@ Output: `<UniXNU>/build/adreno-metal-plugin/NativeAdrenoMetal.bundle`
 SHA-256 and the `ldid` CDHash.  **The CDHash (and the byte-identical hash)
 change on every link — that is expected**; the owner trust module must be
 regenerated for the new bundle.
+
+## Owner trust and GPU addon on Linux
+
+`prep-550-trust.sh` (after a successful `build-plugin-linux.sh`) assembles the two
+payload files the device image consumes:
+
+```sh
+BASE_ADDON=/path/to/base-fw.bin ORIGINAL_TRUST=/path/to/original-static-system.bundle \
+ELISH_IOS_SDK=... ELISH_LLVM=... LIDID=... TURNIP_DYLIB=... \
+  ./tools/linux-plugin-build/prep-550-trust.sh
+```
+
+It also builds `adrenoprobed`, because the owner trust module carries its CDHash
+as well as the plugin's and Turnip's. Output:
+
+| file | content |
+| --- | --- |
+| `build/adreno-metal-plugin/owner-trust.bundle` | own module (3 CDHashes) + both original Apple modules |
+| `build/adreno-metal-plugin/gpu-addon-550.bin` | NGPUADD2 addon with the new bundle and daemon |
+| `build/adreno-metal-plugin/owner-trust.json` | `bundle_sha256`, the three hashes, purpose |
+
+The three CDHashes are read back from the signatures, never from the build log:
+
+```sh
+ldid -h build/adreno-metal-plugin/NativeAdrenoMetal.bundle/NativeAdrenoMetal        | sed -n 's/^CDHash=//p'
+ldid -h build/adreno-metal-plugin/adrenoprobed                                     | sed -n 's/^CDHash=//p'
+ldid -h build/adreno-metal-plugin/NativeAdrenoMetal.bundle/libvulkan_freedreno.dylib | sed -n 's/^CDHash=//p'
+```
+
+They go into `trust.json`, which `scripts/make-owner-trust-bundle.py` sorts,
+requires to be three distinct hashes, packs as a version-2 trust module
+(category 2 per hash) and prepends to the two original modules. That script:
+
+- pins `original-static-system.bundle` by SHA-256 (`7416ca4f…`); both original
+  modules must come through byte for byte,
+- applies the same structural checks as DarwinBoot's `ValidTrustCaches`
+  (module count, 4-byte aligned offsets, version 2, exact entry size,
+  strictly ascending hashes) and refuses a bundle the loader would reject,
+- writes `owner-trust.json` next to it.
+
+`prep-550-trust.sh` checks the same SHA-256 before using the original bundle.
+`BASE_ADDON` may be any existing NGPUADD2 addon (e.g. the last
+`.cache/inputs/addon/base-fw.bin`): files are replaced by name, everything else
+is kept.
+
+The image build then just takes
+
+```sh
+ELISH_GPU_ADDON=<build/adreno-metal-plugin/gpu-addon-550.bin> \
+ELISH_OWNER_TRUST_BUNDLE=<build/adreno-metal-plugin/owner-trust.bundle> \
+  bash measurements/ufs-screen-only/ufs-usb-cdc/ufs-nop-usb/build.sh --output <dir> --root-media
+```
+
+**Unverified risk:** Procursus `ldid` writes a bundle CodeDirectory with
+`flags=0x0 (none)`, while the Mac `codesign` reference has `flags=0x2 (adhoc)`.
+The trust cache is keyed by CDHash only, so this should be accepted, but it is
+the one property that cannot be checked without the device.
+
+## What must stay on a Mac
+
+Linux (this tool): plugin bundle, `adrenoprobed`, owner trust bundle, GPU addon.
+
+Mac only:
+
+| step | why |
+| --- | --- |
+| `scripts/build-owner-os-policy.py` (verified-root OS policy) | needs `hdiutil`, `diskutil`, `/dev/rdiskN` and mounts `044-76040-038.dmg`; the owner keys under `.cache/elish-root-policies.*/owner.pem` exist only for this path |
+| `scripts/add-gpu-plugin-data.py` (plugin into the Data seed) | `hdiutil attach` of a CRawDiskImage; not needed for the addon route |
+| `scripts/build-turnip-darwin.py` | produces the Turnip dylib itself; this tool consumes the Mac-built copy |
+
+Because the device image takes the plugin from the addon plus the trust cache
+(`ELISH_GPU_ADDON` / `ELISH_OWNER_TRUST_BUNDLE`), none of the Mac-only steps is
+needed to test a plugin change.
 
 ## The pitfall that costs an afternoon
 
