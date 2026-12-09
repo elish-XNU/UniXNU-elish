@@ -1,3 +1,5 @@
 * text=auto eol=lf
 *.dts text
 *.py text
+tools/wifi-userspace/artifacts/bin/adrenoprobed binary
+tools/wifi-userspace/artifacts/wifi-bin/unixnu-wpa_supplicant binary

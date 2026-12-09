@@ -9,17 +9,20 @@ case $wifi_enabled in
     0|1) ;;
     *) echo 'ELISH_WIFI_SUPPLICANT must be 0 or 1' >&2; exit 1 ;;
 esac
-sdk=$(realpath -e "${ELISH_IOS_SDK:?set ELISH_IOS_SDK to a full iPhoneOS SDK}")
 llvm=${ELISH_LLVM:-$root/measurements/qemu-baseline/host/unixnu-linux}
 clang=${ELISH_CLANG:-$llvm/llvm/bin/clang-24}
 ldid=${LIDID:-$root/measurements/qemu-baseline/host/ldid/ldid}
 unixnu=${ELISH_UNIXNU:-$root/UniXNU}
 uefi=${UNIXNU_UEFI:-$root/uefi-elish}
-wifi=$(realpath -e "${ELISH_ATH12K_WIFI_DIR:-$root/.cache/ref/Ath12kWifi-28de}")
+prebuilt=${ELISH_WIFI_PREBUILT:-}
 
-test -r "$sdk/usr/include/ifaddrs.h" && test -r "$sdk/usr/lib/libSystem.tbd" || {
-    echo 'ELISH_IOS_SDK must contain iPhoneOS system headers and link stubs' >&2; exit 1;
-}
+if [[ -z $prebuilt ]]; then
+    sdk=$(realpath -e "${ELISH_IOS_SDK:?set ELISH_IOS_SDK to a full iPhoneOS SDK, or set ELISH_WIFI_PREBUILT}")
+    wifi=$(realpath -e "${ELISH_ATH12K_WIFI_DIR:-$root/.cache/ref/Ath12kWifi-28de}")
+    test -r "$sdk/usr/include/ifaddrs.h" && test -r "$sdk/usr/lib/libSystem.tbd" || {
+        echo 'ELISH_IOS_SDK must contain iPhoneOS system headers and link stubs' >&2; exit 1;
+    }
+fi
 test -r "$uefi/Resources/Scripts/mkbootimg.py"
 mkdir -- "$out"
 out=$(realpath "$out")
@@ -88,34 +91,41 @@ if count != 1:
 (out / 'unixnu.toml').write_text(config)
 PY
 
-"$clang" --target="$target" -isysroot "$sdk" -O2 -c "$root/package/radio/ElishRootLog.c" -o "$out/ElishRootLog.o"
-"$clang" --target="$target" -isysroot "$sdk" -O2 -std=c++17 -fuse-ld=lld -fobjc-arc \
-    "$unixnu/drivers/AdrenoMetal/NativeOsLogExport.mm" -x none "$out/ElishRootLog.o" \
-    -framework Foundation -lc++ -lz -o "$out/bin/adrenoprobed"
+if [[ -n $prebuilt ]]; then
+    prebuilt=$(realpath -e "$prebuilt")
+    install -m 0755 "$prebuilt/bin/adrenoprobed" "$out/bin/adrenoprobed"
+    install -m 0755 "$prebuilt/wifi-bin/unixnu-wpa_supplicant" "$out/wifi-bin/unixnu-wpa_supplicant"
+    (cd "$out" && sha256sum bin/adrenoprobed wifi-bin/unixnu-wpa_supplicant) | cmp "$prebuilt/SHA256SUMS" -
+else
+    "$clang" --target="$target" -isysroot "$sdk" -O2 -c "$root/package/radio/ElishRootLog.c" -o "$out/ElishRootLog.o"
+    "$clang" --target="$target" -isysroot "$sdk" -O2 -std=c++17 -fuse-ld=lld -fobjc-arc \
+        "$unixnu/drivers/AdrenoMetal/NativeOsLogExport.mm" -x none "$out/ElishRootLog.o" \
+        -framework Foundation -lc++ -lz -o "$out/bin/adrenoprobed"
 
-# Use the gts7xlwifi arm64/iOS 17 target and sheng's syslog output with the elish backend pin.
-wpa="$wifi/out/wpa-src/wpa_supplicant"
-printf -v flags '%q ' -target "$target" -isysroot "$sdk"
-printf -v includes '%q ' "-I$wifi/include" "-I$wifi/userspace" "-I$wpa" -Werror=implicit-function-declaration
-(
-    # The upstream makefile links to a fixed path even with a private BUILDDIR.
-    flock 9
-    python3 "$wifi/tools/prepare-supplicant.py"
-    make -C "$wpa" -B -j "${JOBS:-8}" wpa_supplicant CONFIG_DEBUG_SYSLOG=y \
-        "CC=$clang" "BUILDDIR=$out/wpa-build" "EXTRA_CFLAGS=$flags $includes" "LDFLAGS=$flags -fuse-ld=lld"
-    install -m 0755 "$wpa/wpa_supplicant" "$out/wifi-bin/unixnu-wpa_supplicant"
-) 9< "$wifi"
-printf 'ap_scan=1\n' > "$out/etc/wifi/wpa_supplicant.conf"
+    # Use the gts7xlwifi arm64/iOS 17 target and sheng's syslog output with the elish backend pin.
+    wpa="$wifi/out/wpa-src/wpa_supplicant"
+    printf -v flags '%q ' -target "$target" -isysroot "$sdk"
+    printf -v includes '%q ' "-I$wifi/include" "-I$wifi/userspace" "-I$wpa" -Werror=implicit-function-declaration
+    (
+        # The upstream makefile links to a fixed path even with a private BUILDDIR.
+        flock 9
+        python3 "$wifi/tools/prepare-supplicant.py"
+        make -C "$wpa" -B -j "${JOBS:-8}" wpa_supplicant CONFIG_DEBUG_SYSLOG=y \
+            "CC=$clang" "BUILDDIR=$out/wpa-build" "EXTRA_CFLAGS=$flags $includes" "LDFLAGS=$flags -fuse-ld=lld"
+        install -m 0755 "$wpa/wpa_supplicant" "$out/wifi-bin/unixnu-wpa_supplicant"
+    ) 9< "$wifi"
 
-cat > "$out/entitlements.plist" <<'EOF'
+    cat > "$out/entitlements.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict><key>com.apple.private.security.no-container</key><true/></dict></plist>
 EOF
-sed 's@</dict>@<key>com.apple.private.logging.admin</key><true/><key>com.apple.private.logging.diagnostic</key><true/><key>com.apple.private.logging.stream</key><true/></dict>@' \
-    "$out/entitlements.plist" > "$out/collector-entitlements.plist"
-"$ldid" -Hsha256 -S"$out/collector-entitlements.plist" "$out/bin/adrenoprobed"
-"$ldid" -Hsha256 -Iorg.unixnu.wifi.supplicant -S"$out/entitlements.plist" "$out/wifi-bin/unixnu-wpa_supplicant"
+    sed 's@</dict>@<key>com.apple.private.logging.admin</key><true/><key>com.apple.private.logging.diagnostic</key><true/><key>com.apple.private.logging.stream</key><true/></dict>@' \
+        "$out/entitlements.plist" > "$out/collector-entitlements.plist"
+    "$ldid" -Hsha256 -S"$out/collector-entitlements.plist" "$out/bin/adrenoprobed"
+    "$ldid" -Hsha256 -Iorg.unixnu.wifi.supplicant -S"$out/entitlements.plist" "$out/wifi-bin/unixnu-wpa_supplicant"
+fi
+printf 'ap_scan=1\n' > "$out/etc/wifi/wpa_supplicant.conf"
 collector_hash=$("$ldid" -h "$out/bin/adrenoprobed" | sed -n 's/^CDHash=//p')
 wifi_hash=$("$ldid" -h "$out/wifi-bin/unixnu-wpa_supplicant" | sed -n 's/^CDHash=//p')
 [[ $collector_hash =~ ^[[:xdigit:]]{40}$ && $wifi_hash =~ ^[[:xdigit:]]{40}$ ]] || {
