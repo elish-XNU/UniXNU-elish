@@ -1261,6 +1261,24 @@ extern "C" void native_gpu_hang_ib(uint64_t *base, uint32_t *remaining) {
     if (base) *base = gpuRead(0x928) | uint64_t(gpuRead(0x929)) << 32;
     if (remaining) *remaining = gpuRead(0x92a);
 }
+/* One address: its BO, rights and first eight dwords (the amble record the client stream names). */
+extern "C" void native_gpu_addr_report(uint64_t address, char *out, size_t cap) {
+    if (!out || !cap) return;
+    NativeAdrenoVm *vm = NativeAdrenoGpuContextVm();
+    const uint64_t handle = vm ? vm->handleAt(address) : 0;
+    uint64_t base = 0;
+    size_t bytes = 0;
+    unsigned permissions = 0;
+    if (handle) (void)vm->describe(handle, &base, &bytes, &permissions);
+    uint32_t words[8] = {};
+    const IOReturn status = vm ? vm->peekWords(address, words, 8) : kIOReturnNotReady;
+    const int inside = handle && address >= base && address - base < bytes;
+    size_t at = snprintf(out, cap, "addr=%llx h=%llx in=%d base=%llx bytes=%llu perm=%x st=%x",
+                         (unsigned long long)address, (unsigned long long)handle, inside,
+                         (unsigned long long)base, (unsigned long long)bytes, permissions, (unsigned)status);
+    for (unsigned i = 0; i < 8 && at < cap; ++i)
+        at += snprintf(out + at, cap - at, " %08x", words[i]);
+}
 /* The A2D source each TPL1_A2D_SRC_TEXTURE_INFO write in an IB names, and whether that address is inside the BO holding it.
  * Thirty-two source bases at most, the last six printed. */
 extern "C" void native_gpu_a2d_scan(uint64_t address, uint32_t last_pos, char *out, size_t cap) {
@@ -1300,8 +1318,8 @@ extern "C" void native_gpu_a2d_scan(uint64_t address, uint32_t last_pos, char *o
         unsigned permissions = 0;
         if (handle) (void)vm->describe(handle, &base, &bytes, &permissions);
         const int inside = handle && dst >= base && dst - base < bytes;
-        at += snprintf(out + at, cap - at, " | dst=%llx h=%llx in=%d base=%llx bytes=%llu pitch=%u",
-                       (unsigned long long)dst, (unsigned long long)handle, inside,
+        at += snprintf(out + at, cap - at, " | dst=%llx h=%llx in=%d perm=%x base=%llx bytes=%llu pitch=%u",
+                       (unsigned long long)dst, (unsigned long long)handle, inside, permissions,
                        (unsigned long long)base, (unsigned long long)bytes, pitches[i]);
     }
     const unsigned first = found > 6 ? found - 6 : 0;
@@ -1313,8 +1331,8 @@ extern "C" void native_gpu_a2d_scan(uint64_t address, uint32_t last_pos, char *o
         unsigned permissions = 0;
         if (handle) (void)vm->describe(handle, &base, &bytes, &permissions);
         const int inside = handle && src >= base && src - base < bytes;
-        at += snprintf(out + at, cap - at, " | %llx h=%llx in=%d base=%llx bytes=%llu",
-                       (unsigned long long)src, (unsigned long long)handle, inside,
+        at += snprintf(out + at, cap - at, " | %llx h=%llx in=%d perm=%x base=%llx bytes=%llu",
+                       (unsigned long long)src, (unsigned long long)handle, inside, permissions,
                        (unsigned long long)base, (unsigned long long)bytes);
     }
 }
