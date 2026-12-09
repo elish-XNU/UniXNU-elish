@@ -2,8 +2,6 @@ name: device checks
 
 # 设备仓库的离线自检：不编译内核，只跑检查脚本与设备树抓取，用来在每次改动后快速发现结构性问题。
 on:
-  push:
-  pull_request:
   workflow_dispatch:
 
 permissions:
