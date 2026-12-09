@@ -93,6 +93,7 @@ extern char native_adreno_metal_rows[48][96];
 extern volatile uint32_t native_adreno_ib_log[4][4 + 28], native_adreno_ib_log_count;
 extern volatile uint32_t native_adreno_ib_used[4];
 extern volatile uint32_t native_adreno_tu_log[4][4], native_adreno_tu_count;
+extern volatile uint32_t native_adreno_cpib_log[4][8][10], native_adreno_cpib_count[4];
 extern volatile uint32_t native_adreno_stall_mem[4 + 3 * 17 + 4], native_adreno_stall[32];
 extern void native_gpu_driver_report(char *, size_t);
 extern void native_gpu_iova_report(char *, size_t);
@@ -189,6 +190,19 @@ static void elish_gpu_report(unsigned at)
         if (n > 0 && (size_t)n < sizeof(line)) {
             (void)qcom_usb_debug_write(line, (size_t)n);
             (void)qcom_usb_debug_wait_drained(300);
+        }
+    }
+    for (unsigned s = 0; s < 4; ++s) {
+        for (unsigned n = 0; n < native_adreno_cpib_count[s] && n < 8; ++n) {
+            const volatile uint32_t *p = native_adreno_cpib_log[s][n];
+            char line[256];
+            int len = snprintf(line, sizeof(line),
+                "ELISH CPIB f=%u off=%u base=%08x%08x size=%u owner=%x tgt=%x tbase=%08x%08x tbytes=%u bad=%u\n",
+                native_adreno_ib_log[s][0], p[0], p[2], p[1], p[3], p[9], p[4], p[6], p[5], p[7], p[8]);
+            if (len > 0 && (size_t)len < sizeof(line)) {
+                (void)qcom_usb_debug_write(line, (size_t)len);
+                (void)qcom_usb_debug_wait_drained(300);
+            }
         }
     }
     {
