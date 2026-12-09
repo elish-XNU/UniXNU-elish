@@ -47,11 +47,20 @@ Host tools: `rustup` with toolchain `1.98.0` and target `aarch64-apple-ios`,
 
 ```sh
 # Full: Rust bridge (cross-compiled, ~10 min) + plugin + bundle + ldid signature.
-ELISH_IOS_SDK=... ELISH_LLVM=... TURNIP_DYLIB=... LIDID=... ./build-plugin-linux.sh
+ELISH_IOS_SDK=... ELISH_LLVM=... TURNIP_DYLIB=... LIDID=... METAL2VULKAN=... ./build-plugin-linux.sh
 
 # Plugin only (~1 min): reuses an existing bridge archive (BRIDGE_A).
 NO_BRIDGE=1 ... ./build-plugin-linux.sh
 ```
+
+Full-rebuild caveat: at this submodule revision `scripts/build-adreno-metal-bridge.py`
+has an **empty** `PATCHES` list, and the recorded translator patches (four
+qualified ones plus the RGB10A82PXR10 -> B8G8R8A8 one, which also exists as
+`patches/metal2vulkan-format-550.patch` in this repository) are not committed
+under `drivers/AdrenoMetal/bridge/patches/`. A full run therefore rebuilds the
+*untranslated* runtime and refuses a checkout that already carries the patches.
+Until those patch files are committed to the AdrenoMetal submodule and listed in
+`PATCHES`, use `NO_BRIDGE=1` with a `BRIDGE_A` built from the qualified source.
 
 Output: `<UniXNU>/build/adreno-metal-plugin/NativeAdrenoMetal.bundle`
 (`NativeAdrenoMetal` + `libvulkan_freedreno.dylib` + `Info.plist` +
