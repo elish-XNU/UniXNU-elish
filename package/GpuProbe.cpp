@@ -1213,6 +1213,49 @@ extern "C" void native_gpu_ib_report(char *raw, size_t rawcap, char *parse, size
     }
     if (!packets) snprintf(parse, parsecap, "no packets");
 }
+static void parseIbWords(const uint32_t *words, unsigned count, char *parse, size_t parsecap) {
+    size_t p = 0;
+    unsigned pos = 0, packets = 0;
+    while (pos < count && packets < 12 && p < parsecap) {
+        const uint32_t header = words[pos];
+        const unsigned type = (header >> 28) & 0xf;
+        if (type == 7) {
+            const unsigned opcode = (header >> 16) & 0x7f, cnt = header & 0x3fff;
+            const char *name = opcode == 0x10 ? "CP_NOP" : opcode == 0x12 ? "CP_WAIT_MEM_WRITES" :
+                               opcode == 0x26 ? "CP_WAIT_FOR_IDLE" : opcode == 0x3c ? "CP_WAIT_REG_MEM" :
+                               opcode == 0x3d ? "CP_MEM_WRITE" : opcode == 0x3f ? "CP_INDIRECT_BUFFER" :
+                               opcode == 0x46 ? "CP_EVENT_WRITE" : "?";
+            const int waits = opcode == 0x12 || opcode == 0x26 || opcode == 0x3c;
+            p += snprintf(parse + p, parsecap - p, "%s%u:t7 op=%02x(%s) cnt=%u%s",
+                          packets ? " | " : "", pos, opcode, name, cnt, waits ? " WAIT" : "");
+            pos += 1 + cnt;
+        } else if (type == 4) {
+            const unsigned reg = header & 0xffff, cnt = (header >> 16) & 0x3fff;
+            p += snprintf(parse + p, parsecap - p, "%s%u:t4 reg=%x cnt=%u",
+                          packets ? " | " : "", pos, reg, cnt);
+            pos += 1 + (cnt ? cnt : 1);
+        } else {
+            p += snprintf(parse + p, parsecap - p, "%s%u:t%u h=%08x",
+                          packets ? " | " : "", pos, type, header);
+            pos += 1;
+        }
+        ++packets;
+    }
+    if (!packets) snprintf(parse, parsecap, "no packets");
+}
+/* The same dump at another dword offset of the stopped IB: 190 is just after the first
+ * 187-dword type-4 block, 4032 is the last 64 dwords of the 16 KiB buffer. */
+extern "C" void native_gpu_ib_at_report(uint32_t offset, char *raw, size_t rawcap, char *parse, size_t parsecap) {
+    if (!raw || !rawcap || !parse || !parsecap) return;
+    NativeAdrenoVm *vm = NativeAdrenoGpuContextVm();
+    uint32_t words[64] = {};
+    const uint64_t address = 0x25e36000ull + 4ull * offset;
+    const IOReturn status = vm ? vm->peekWords(address, words, 64) : kIOReturnNotReady;
+    size_t at = snprintf(raw, rawcap, "off=%u addr=%llx st=%x", offset, (unsigned long long)address, (unsigned)status);
+    for (unsigned i = 0; i < 64 && at < rawcap; ++i)
+        at += snprintf(raw + at, rawcap - at, " %08x", words[i]);
+    parseIbWords(words, 64, parse, parsecap);
+}
 NativeAdrenoSubmit *gSubmit;
 NativeAdrenoTimer *gTimer;
 NativeAdrenoTimeIo gTimerIo{nullptr, naRead};
