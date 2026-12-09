@@ -235,3 +235,10 @@ Reading rules:
 - Result: `HANG st00800005 0/0/20000 ra6/a6 | ib1 25e3c000+0`, `accepted=3 retired=1 gpu=1/0`, `gpu-done=0`; screenshots `.cache/inputs/evidence/boot-cb-r3d/screen-90.png` / `screen-150.png` (1600x2560, 35857 B).
 - Conclusion: the A2D/INT16 combination is not the cause. Any engine work (2D blit or 3D draw) fails to complete, while the pure `CP_MEM_WRITE` self test completes. The next area is the CP's common engine-launch path (SQE firmware/fwrev, draw launch, CP thread control/APRIV), not formats or the blit footer.
 - Note: the Mac Mesa tree is currently the r3d-everywhere experiment; revert those 11 sites before any further 2D-path work.
+
+## 2026-12-10 firmware comparison: ours is the same a650 set as gts's
+
+- gts generates `package/GpuFirmwareA650.c` from the tablet's `/vendor/firmware`: `a650_gmu.bin`, `a650_sqe.fw`, `a650_zap.elf`; its own header says the tablet's `a650_sqe.fw` is byte-identical to alioth's (`scripts/gen-gpu-firmware-a650.py`).
+- Ours: `package/GpuFirmwareA650.c` generated from alioth's `redwood_fw_a650.c` with the recorded vendor lengths — gmu 41548, sqe 31632, zap 13964. `GpuProbe.cpp:901-907` copies it to `CP_SQE_INSTR_BASE` (header dword skipped, 31628 bytes); the GPU row `sqe 31628/0` is the upload size and a zero mismatch index.
+- The reference `native_adreno_sqe_firmware_image` (sheng kit, `qcom/a740_sqe.fw`) is not in this image (no firmware.S in the build tree); only the a650 array is linked.
+- So firmware is not the difference. The next lead from the GPU row is the context report: `GPUCTX step 7 status 0 kit 0/0 routes 4 program 5/1/1 ttbr0 0 smr 00000000 s2cr 00000000` — the bring-up reports zero TTBR0/SMR/S2CR while four routes are claimed, and `sCR0=0x00270406` has USFCFG (bit 10) set. Chase the SMMU stream matching and the CP's ME/engine launch (gts has CP_SET_PSEUDO_REG/CP_CONTEXT_SWITCH_YIELD/SMMU table switch; ours is generation 6 and programs the context once).
