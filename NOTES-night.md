@@ -222,3 +222,9 @@ Reading rules:
 - Result: `gpu-done=0`, `accepted=3 retired=1 gpu=1/0`, HANG `st00800005 0/0/0 rb7/b7 ib1 25e3c000+0`, IB tail (ELISH HIBT off=498): `702c0001 00000003` (CP_BLIT), `488c0101 00000000`, `408c0001 06f01880`, `48840001 06f01880`, `48acc001 0000f0c4`, `488c2c04 0...0`, `48840502 00000bff`, `408c1704 00000018 21c38000 00000000 00000060` (RB_A2D_DEST_BUFFER_INFO/BASE/PITCH), then the standard tail `CP_EVENT_WRITE(CACHE_INVALIDATE)` / `SP_UPDATE_CNTL=0x7fe00` / `CP_WAIT_MEM_WRITES` / `CP_WAIT_FOR_IDLE`.
 - Screenshot: `.cache/inputs/evidence/boot-cb-blit2/screen-90.png` and `screen-150.png` (1600x2560, 35857 bytes, identical).
 - So the A2D transpose is not the cause: the simplest non-rotated buffer-to-buffer copy goes through the same A2D/CP path and stalls at the same wait.
+
+## 2026-12-10 footer comparison + clock-gating A/B (boot-cb-nohwcg)
+
+- Footer: the ring is already **generation 6** (`GpuProbe.cpp:917` `gRing->setGeneration(6)`), so a submission is CP_SCRATCH(2) + `CP_EVENT_WRITE(CACHE_FLUSH_TS|IRQ)` exactly as Linux a6xx_submit; the framed BV/BR fence is not used. The client IB's tail (`CACHE_INVALIDATE`, `SP_UPDATE_CNTL=0x7fe00`, `CP_WAIT_MEM_WRITES`, `CP_WAIT_FOR_IDLE`) is Turnip's own and matches Mesa on Linux. No missing CACHE_FLUSH / ZPASS_DONE / CP_SCRATCH, order identical. Turnip's A2D state set (RB/GRAS A2D BLT_CNTL, PIXEL_CNTL, DEST info/base/pitch, SP_A2D_OUTPUT_INFO) is the full set Mesa writes; there is no extra global A2D enable.
+- A2D IFMT in the stuck blits is 6 = R2D_INT16 with FMT6 0x18, i.e. those blits move a 16-bit integer image (not the BGRA frame); the parameter set is self-consistent.
+- Single change tried: `pipa-gpu-hwcg=0` (no GPU clock gating, GpuProbe.cpp setHwcg) because A2D_BUSY=0 while the CP waits. Result `hwcg 0>0`, self test ok, still `HANG st00c51005 ... ib1 25e50000+0 ib2 28d9c000+0`, `accepted=3 retired=1`, gpu-done=0. Clock gating is not the cause.
