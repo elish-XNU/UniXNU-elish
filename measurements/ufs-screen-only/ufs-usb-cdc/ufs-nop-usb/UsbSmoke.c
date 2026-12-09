@@ -97,6 +97,7 @@ extern volatile uint32_t native_adreno_ib_stop[16];
 extern volatile uint32_t native_adreno_ib_owner[64][4], native_adreno_ib_owner_count;
 extern void native_gpu_hang_ib(uint64_t *, uint32_t *);
 extern void native_gpu_a2d_scan(uint64_t, uint32_t, char *, size_t);
+extern void native_gpu_ib_writes(uint64_t, uint32_t, char *, size_t);
 extern volatile uint32_t native_adreno_cpib_log[4][8][10], native_adreno_cpib_count[4];
 extern volatile uint32_t native_adreno_stall_mem[4 + 3 * 17 + 4], native_adreno_stall[32];
 extern void native_gpu_driver_report(char *, size_t);
@@ -228,16 +229,18 @@ static void elish_gpu_report(unsigned at)
         uint64_t hb = 0;
         uint32_t hr = 0;
         static uint64_t dumped;
+        static unsigned dumps;
         native_gpu_hang_ib(&hb, &hr);
-        if (hb && hb != dumped) {
+        if (hb && hb != dumped && dumps < 3) {
             dumped = hb;
+            ++dumps;
             char line[160];
             int n = snprintf(line, sizeof(line), "ELISH HIB: base=%llx rem=%u\n", (unsigned long long)hb, hr);
             if (n > 0 && (size_t)n < sizeof(line)) {
                 (void)qcom_usb_debug_write(line, (size_t)n);
                 (void)qcom_usb_debug_wait_drained(300);
             }
-            for (unsigned c = 0; c < 6; ++c) {
+            for (unsigned c = 0; c < 96; ++c) {
                 char draw[1024], dparse[64];
                 native_gpu_ib_at_report(hb, c * 64, draw, sizeof(draw), dparse, sizeof(dparse));
                 (void)qcom_usb_debug_write("ELISH HIBX: ", 12);
@@ -274,6 +277,11 @@ static void elish_gpu_report(unsigned at)
                     (void)qcom_usb_debug_wait_drained(300);
                 }
                 char scan[1024];
+                native_gpu_ib_writes(hb, stop, scan, sizeof(scan));
+                (void)qcom_usb_debug_write("ELISH HIWT: ", 12);
+                (void)qcom_usb_debug_write(scan, strlen(scan));
+                (void)qcom_usb_debug_write("\n", 1);
+                (void)qcom_usb_debug_wait_drained(300);
                 native_gpu_a2d_scan(hb, stop, scan, sizeof(scan));
                 (void)qcom_usb_debug_write("ELISH AHIS: ", 12);
                 (void)qcom_usb_debug_write(scan, strlen(scan));

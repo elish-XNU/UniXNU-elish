@@ -159,3 +159,13 @@ Reading rules:
 - So the stream is not cut now: the CP either stalls inside an A2D copy (boot-hib) or finishes the IB and never returns from CP_WAIT_MEM_WRITES (boot-a2d). Either way the ring packet after the IB (which carries the fence) is never reached -> fence and gpu-done stay 0.
 - A2D source bases measured in boot-cb-a2d (23e3c000/23e3e000/23e3f000) are all inside one 16 MiB BO (in=1); the source in the boot-hib stop was not resolvable with that image.
 - Next: resolve the A2D **destination** buffer address and the first blit group's source/dest at the stop point, and check the 600x1 -> 1x600 transposed blit shape (rotation) the translator/Metal side asks for.
+
+## 2026-12-10 A2D blit parameters: all in bounds, rotate 0 (boot-cb-dst .. boot-cb-bad)
+
+- Stuck IB (574 dwords, submit=3) decoded whole: it is a series of CP_BLIT (op 0x2c, payload 3 = BLIT_OP_SCALE) with `RB_A2D_BLT_CNTL`/`GRAS_A2D_BLT_CNTL`, `RB_A2D_DEST_BUFFER_INFO/BASE/PITCH`, `GRAS_A2D_DEST_TL/BR`, optional `TPL1_A2D_SRC_TEXTURE_INFO`, each followed by `CACHE_INVALIDATE` + `CP_WAIT_MEM_WRITES`.
+- Dest bases 21c5d000 / 21c38000 / 21c32000 / 21c2c000 / 21c3e000 / 21c46000 / 21c4a000 are all in one 16 MiB BO at 21c2c000; pitch register 0x40/0x60/0x80/0x100 (x64 = 4096/6144/8192/16384 B) matches the dest rect 0x0fff/0x0bff (4096/3072 px) at 16 bpp. No destination is outside its BO.
+- Sources (23e3c000.., 23e45ec0..) are inside one 16 MiB BO; `native_gpu_ib_writes` reports writes=5..21, **bad=0**, incl. 2000a000 (h=a, perm=3) and 25e40010 (h=14, perm=3) — no unmapped write target.
+- `a6xx_a2d_blt_cntl.ROTATE` (bits 2:0) is **0** in every blit (03f01780, 03f01700, 04f04a80, 04f04a00, 06f01880): the stream does not ask the hardware to rotate. The 1-row rects (YMIN=YMAX=0, widths 4096/1024) are horizontal strips; BLT_OP_SCALE is used even at 1:1.
+- RBBM_STATUS at the stall is 0x00800005: CP_BUSY + AHB busy + GPU_BUSY, but A2D_BUSY/CCU/UCHE all 0 -> the blit engine is idle; the CP spins in SQE firmware (pc 0xcaa) after the IB's final CP_WAIT_MEM_WRITES.
+- gts's kernel has no A2D/CP_BLIT code (its only "rotation" mentions are a GPU-reset note); the Turnip dylib is the same Mesa on both boards, so gts is not avoiding A2D.
+- Next: bisect the client IB at packet boundaries (cut before the last CP_BLIT at 537, after it at 539, after the events at 571) with a boot-arg size cap, to name the packet the wait is stuck behind; only if the blit is the trigger, switch the frame copy off A2D.

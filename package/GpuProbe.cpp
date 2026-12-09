@@ -1269,8 +1269,9 @@ extern "C" void native_gpu_a2d_scan(uint64_t address, uint32_t last_pos, char *o
     static uint32_t words[1024];
     const uint32_t limit = last_pos < 1024 ? last_pos : 1024;
     if (!vm || !limit || vm->peekWords(address, words, limit)) {snprintf(out, cap, "no ib"); return;}
-    uint64_t bases[32];
-    unsigned found = 0;
+    uint64_t bases[32], dests[8];
+    unsigned found = 0, dest_count = 0;
+    uint32_t pitches[8] = {};
     for (uint32_t pos = 0; pos < limit;) {
         const uint32_t header = words[pos];
         const unsigned type = (header >> 28) & 0xf;
@@ -1282,9 +1283,27 @@ extern "C" void native_gpu_a2d_scan(uint64_t address, uint32_t last_pos, char *o
         if (type == 4 && ((header >> 8) & 0x3ffff) == 0xb4c0 && (header & 0x7f) >= 5 && pos + 4 < limit) {
             if (found < 32) bases[found++] = (uint64_t)words[pos + 4] << 32 | words[pos + 3];
         }
+        if (type == 4 && ((header >> 8) & 0x3ffff) == 0x8c17 && (header & 0x7f) >= 4 && pos + 3 < limit) {
+            const unsigned slot = dest_count < 8 ? dest_count : 7;
+            dests[slot] = (uint64_t)words[pos + 3] << 32 | words[pos + 2];
+            pitches[slot] = words[pos + 4];
+            ++dest_count;
+        }
         pos += size;
     }
     size_t at = snprintf(out, cap, "blits=%u", found);
+    for (unsigned i = dest_count < 8 ? 0 : 7; i < (dest_count < 8 ? dest_count : 8) && at < cap; ++i) {
+        const uint64_t dst = dests[i];
+        const uint64_t handle = vm->handleAt(dst);
+        uint64_t base = 0;
+        size_t bytes = 0;
+        unsigned permissions = 0;
+        if (handle) (void)vm->describe(handle, &base, &bytes, &permissions);
+        const int inside = handle && dst >= base && dst - base < bytes;
+        at += snprintf(out + at, cap - at, " | dst=%llx h=%llx in=%d base=%llx bytes=%llu pitch=%u",
+                       (unsigned long long)dst, (unsigned long long)handle, inside,
+                       (unsigned long long)base, (unsigned long long)bytes, pitches[i]);
+    }
     const unsigned first = found > 6 ? found - 6 : 0;
     for (unsigned i = first; i < found && at < cap; ++i) {
         const uint64_t src = bases[i];
@@ -1297,6 +1316,64 @@ extern "C" void native_gpu_a2d_scan(uint64_t address, uint32_t last_pos, char *o
         at += snprintf(out + at, cap - at, " | %llx h=%llx in=%d base=%llx bytes=%llu",
                        (unsigned long long)src, (unsigned long long)handle, inside,
                        (unsigned long long)base, (unsigned long long)bytes);
+    }
+}
+/* Every address a CP_EVENT_WRITE timestamp, a CP_MEM_WRITE or a CP_REG_TO_MEM names in an IB, and whether it is inside
+ * the BO that holds it. The last six are printed; an unmapped target is what leaves CP_WAIT_MEM_WRITES spinning. */
+extern "C" void native_gpu_ib_writes(uint64_t address, uint32_t dwords, char *out, size_t cap) {
+    if (!out || !cap) return;
+    NativeAdrenoVm *vm = NativeAdrenoGpuContextVm();
+    static uint32_t words[1024];
+    const uint32_t limit = dwords < 1024 ? dwords : 1024;
+    if (!vm || !limit || vm->peekWords(address, words, limit)) {snprintf(out, cap, "no ib"); return;}
+    uint64_t targets[32];
+    unsigned found = 0;
+    for (uint32_t pos = 0; pos < limit;) {
+        const uint32_t header = words[pos];
+        const unsigned type = (header >> 28) & 0xf;
+        if (type == 7) {
+            const unsigned opcode = (header >> 16) & 0x7f, count = header & 0x3fff;
+            uint64_t target = 0;
+            unsigned have = 0;
+            if (opcode == 0x46 && count >= 3) {target = (uint64_t)words[pos + 3] << 32 | words[pos + 2]; have = 1;}
+            else if (opcode == 0x3d && count >= 2) {target = (uint64_t)words[pos + 2] << 32 | words[pos + 1]; have = 1;}
+            else if (opcode == 0x3c && count >= 2) {target = (uint64_t)words[pos + 2] << 32 | words[pos + 1]; have = 1;}
+            if (have && found < 32) targets[found++] = target;
+            if (count > limit - pos - 1) break;
+            pos += 1 + count;
+        } else if (type == 4) {
+            const unsigned count = header & 0x7f;
+            if (count > limit - pos - 1) break;
+            pos += 1 + count;
+        } else if (header == 0) {
+            ++pos;
+        } else break;
+    }
+    size_t at = snprintf(out, cap, "writes=%u", found);
+    /* An unmapped write target is the stall; print those first, then the newest few. */
+    unsigned bad = 0;
+    for (unsigned i = 0; i < found; ++i) {
+        const uint64_t handle = vm->handleAt(targets[i]);
+        uint64_t base = 0; size_t bytes = 0; unsigned permissions = 0;
+        if (handle) (void)vm->describe(handle, &base, &bytes, &permissions);
+        if (!(handle && targets[i] >= base && targets[i] - base < bytes)) {
+            ++bad;
+            if (bad <= 4 && at < cap)
+                at += snprintf(out + at, cap - at, " BAD %llx", (unsigned long long)targets[i]);
+        }
+    }
+    if (at < cap) at += snprintf(out + at, cap - at, " bad=%u", bad);
+    const unsigned first = found > 3 ? found - 3 : 0;
+    for (unsigned i = first; i < found && at < cap; ++i) {
+        const uint64_t target = targets[i];
+        const uint64_t handle = vm->handleAt(target);
+        uint64_t base = 0;
+        size_t bytes = 0;
+        unsigned permissions = 0;
+        if (handle) (void)vm->describe(handle, &base, &bytes, &permissions);
+        const int inside = handle && target >= base && target - base < bytes;
+        at += snprintf(out + at, cap - at, " | %llx h=%llx in=%d perm=%x",
+                       (unsigned long long)target, (unsigned long long)handle, inside, permissions);
     }
 }
 /* The ring packet before the CP's RPTR: the IB the CP is on and its submitted size. */
