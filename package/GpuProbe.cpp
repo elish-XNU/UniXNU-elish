@@ -1256,6 +1256,49 @@ extern "C" void native_gpu_ib_at_report(uint64_t address, uint32_t offset, char 
         at += snprintf(raw + at, rawcap - at, " %08x", words[i]);
     parseIbWords(words, 64, parse, parsecap);
 }
+/* The IB the CP is stopped on: CP_IB1_BASE (0x928/0x929) and CP_IB1_BUFSZ (0x92a, dwords still to fetch). */
+extern "C" void native_gpu_hang_ib(uint64_t *base, uint32_t *remaining) {
+    if (base) *base = gpuRead(0x928) | uint64_t(gpuRead(0x929)) << 32;
+    if (remaining) *remaining = gpuRead(0x92a);
+}
+/* The A2D source each TPL1_A2D_SRC_TEXTURE_INFO write in an IB names, and whether that address is inside the BO holding it.
+ * Thirty-two source bases at most, the last six printed. */
+extern "C" void native_gpu_a2d_scan(uint64_t address, uint32_t last_pos, char *out, size_t cap) {
+    if (!out || !cap) return;
+    NativeAdrenoVm *vm = NativeAdrenoGpuContextVm();
+    static uint32_t words[1024];
+    const uint32_t limit = last_pos < 1024 ? last_pos : 1024;
+    if (!vm || !limit || vm->peekWords(address, words, limit)) {snprintf(out, cap, "no ib"); return;}
+    uint64_t bases[32];
+    unsigned found = 0;
+    for (uint32_t pos = 0; pos < limit;) {
+        const uint32_t header = words[pos];
+        const unsigned type = (header >> 28) & 0xf;
+        uint32_t size;
+        if (type == 7) size = 1 + (header & 0x3fff);
+        else if (type == 4) size = 1 + (header & 0x7f);
+        else if (header == 0) {++pos; continue;}
+        else break;
+        if (type == 4 && ((header >> 8) & 0x3ffff) == 0xb4c0 && (header & 0x7f) >= 5 && pos + 4 < limit) {
+            if (found < 32) bases[found++] = (uint64_t)words[pos + 4] << 32 | words[pos + 3];
+        }
+        pos += size;
+    }
+    size_t at = snprintf(out, cap, "blits=%u", found);
+    const unsigned first = found > 6 ? found - 6 : 0;
+    for (unsigned i = first; i < found && at < cap; ++i) {
+        const uint64_t src = bases[i];
+        const uint64_t handle = vm->handleAt(src);
+        uint64_t base = 0;
+        size_t bytes = 0;
+        unsigned permissions = 0;
+        if (handle) (void)vm->describe(handle, &base, &bytes, &permissions);
+        const int inside = handle && src >= base && src - base < bytes;
+        at += snprintf(out + at, cap - at, " | %llx h=%llx in=%d base=%llx bytes=%llu",
+                       (unsigned long long)src, (unsigned long long)handle, inside,
+                       (unsigned long long)base, (unsigned long long)bytes);
+    }
+}
 /* The ring packet before the CP's RPTR: the IB the CP is on and its submitted size. */
 extern "C" void native_gpu_ring_ib_report(char *out, size_t cap) {
     if (!out || !cap) return;

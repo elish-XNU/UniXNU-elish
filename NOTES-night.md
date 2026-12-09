@@ -149,3 +149,13 @@ Reading rules:
 - After the fix: `TU 0 size=241 valid=241 firstpkt=2 trace=235:70460001,237:40bb0801,239:70928000,240:70268000`, `IB 0 size=964 ib-valid=241 ib-req=241`; `IB 1` 241/241 as well. Previously 138/173, 129/220, 2/173.
 - HANG moved: no longer `op=70460004` inside a packet; now `st00800005 ... ib1 28da2000+2a0 ib2 0+0 ... HANG sqe pcaa op00000000` — the CP is idle at +0x2a0 of an IB (not one of the logged entries; CPIB targets this boot are 20022380/2aefa000/2af00000, all `bad=0`). fences still incomplete (`accepted=5 retired=4`), `gpu-done=0`.
 - Next: identify the IB at 0x28da2000 and why the CP stops at +0x2a0 with op 0 (chain/indirect target or ring), and whether the entry size Turnip reports can exceed the packets it wrote (the 220-dword entry once scanned only to 161).
+
+## 2026-12-10 hang IB identified: an A2D (CP_BLIT) stream (boot-cb-hib, boot-cb-a2d)
+
+- The HANG row's `ib1 <base>+<rem>` is CP_IB1_BASE + CP_IB1_BUFSZ (0x928/0x929/0x92a): `rem` is the **dwords still to fetch**, not an offset.
+- The stuck IB is a **2D blit stream**: 16-dword groups of `GRAS_A2D_SRC_XMIN(0x8401)` write + `CP_BLIT` (op 0x2c, 1 payload = 3 = SRC_COPY) + `TPL1_A2D_SRC_TEXTURE_INFO(0xb4c0)` 5 values + `GRAS_A2D_DEST_TL(0x8405)` 2 values. One group per blit, ~96 groups; source base rises per group (0x23ed32c0, 0x23ed3c00, ...), dest is a 1-pixel-wide column (x 258,259,... y 0..599) while the source is 600 wide x 1: a transposed/rotated copy done column by column.
+- boot-cb-hib: hang IB total 5754 dwords (owner ring: submit=5, bytes=23016), rem=0x1561 -> the PFP froze after fetching 281 dwords, inside the 18th blit's TPL1_A2D_SRC_TEXTURE_INFO write (base 0x23ed4580); the last complete blit used source 0x23ed3c00.
+- boot-cb-a2d: hang IB total 574 dwords (submit=3), rem=0 and RPTR==WPTR (rb7/b7) -> fully fetched; the IB tail is the normal one: `CP_EVENT_WRITE(CACHE_INVALIDATE 0x31)`, `SP_UPDATE_CNTL=0x7fe00`, `CP_WAIT_MEM_WRITES (0x12)`, `CP_WAIT_FOR_IDLE (0x26)`. The CP idles there with SQE op=0.
+- So the stream is not cut now: the CP either stalls inside an A2D copy (boot-hib) or finishes the IB and never returns from CP_WAIT_MEM_WRITES (boot-a2d). Either way the ring packet after the IB (which carries the fence) is never reached -> fence and gpu-done stay 0.
+- A2D source bases measured in boot-cb-a2d (23e3c000/23e3e000/23e3f000) are all inside one 16 MiB BO (in=1); the source in the boot-hib stop was not resolvable with that image.
+- Next: resolve the A2D **destination** buffer address and the first blit group's source/dest at the stop point, and check the 600x1 -> 1x600 transposed blit shape (rotation) the translator/Metal side asks for.
