@@ -228,3 +228,10 @@ Reading rules:
 - Footer: the ring is already **generation 6** (`GpuProbe.cpp:917` `gRing->setGeneration(6)`), so a submission is CP_SCRATCH(2) + `CP_EVENT_WRITE(CACHE_FLUSH_TS|IRQ)` exactly as Linux a6xx_submit; the framed BV/BR fence is not used. The client IB's tail (`CACHE_INVALIDATE`, `SP_UPDATE_CNTL=0x7fe00`, `CP_WAIT_MEM_WRITES`, `CP_WAIT_FOR_IDLE`) is Turnip's own and matches Mesa on Linux. No missing CACHE_FLUSH / ZPASS_DONE / CP_SCRATCH, order identical. Turnip's A2D state set (RB/GRAS A2D BLT_CNTL, PIXEL_CNTL, DEST info/base/pitch, SP_A2D_OUTPUT_INFO) is the full set Mesa writes; there is no extra global A2D enable.
 - A2D IFMT in the stuck blits is 6 = R2D_INT16 with FMT6 0x18, i.e. those blits move a 16-bit integer image (not the BGRA frame); the parameter set is self-consistent.
 - Single change tried: `pipa-gpu-hwcg=0` (no GPU clock gating, GpuProbe.cpp setHwcg) because A2D_BUSY=0 while the CP waits. Result `hwcg 0>0`, self test ok, still `HANG st00c51005 ... ib1 25e50000+0 ib2 28d9c000+0`, `accepted=3 retired=1`, gpu-done=0. Clock gating is not the cause.
+
+## 2026-12-10 forced r3d (no A2D): still hangs (boot-cb-r3d)
+
+- Experiment: all 11 `const struct blit_ops *ops = &r2d_ops<CHIP>;` in `tu_clear_blit.cc` changed to `&r3d_ops<CHIP>` (Turnip d1c90a05, plugin bundle 4b71ca0e). The stuck IB now has `AHIS blits=0` (no TPL1_A2D_SRC_TEXTURE_INFO writes) — the A2D engine is not used at all.
+- Result: `HANG st00800005 0/0/20000 ra6/a6 | ib1 25e3c000+0`, `accepted=3 retired=1 gpu=1/0`, `gpu-done=0`; screenshots `.cache/inputs/evidence/boot-cb-r3d/screen-90.png` / `screen-150.png` (1600x2560, 35857 B).
+- Conclusion: the A2D/INT16 combination is not the cause. Any engine work (2D blit or 3D draw) fails to complete, while the pure `CP_MEM_WRITE` self test completes. The next area is the CP's common engine-launch path (SQE firmware/fwrev, draw launch, CP thread control/APRIV), not formats or the blit footer.
+- Note: the Mac Mesa tree is currently the r3d-everywhere experiment; revert those 11 sites before any further 2D-path work.
