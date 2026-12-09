@@ -1,0 +1,16 @@
+{
+ "inputs": {
+  "addon/base-fw.bin": 10880832,
+  "addon/trust.bin": 61456,
+  "data/data-21H461-mac.dbr": 1048704,
+  "data/data-seed-127.img": 1114240,
+  "ufs/libShengUfs-no-policy.a": 527656,
+  "ufs/libShengUfs-source.a": 527240,
+  "verified-root/inputs.json": 1387,
+  "verified-root/libVerifiedRootProbe.a": 73343224,
+  "virtio/VirtioMmioBlock.o": 247520,
+  "virtio/bindings.json": 1211,
+  "virtio/libVirtioMmioBlock.a": 250032
+ },
+ "note": "inputs the build reads; each key is a path relative to .cache/inputs and must exist"
+}
