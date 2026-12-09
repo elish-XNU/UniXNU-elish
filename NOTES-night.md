@@ -199,3 +199,11 @@ Reading rules:
   With the fix: `sub 9/5` (4 submissions outstanding), `HANG st00800005 0/0/0 rc5/c5`, gpu=1/0, gpu-done=0. Second buffer/IB2 is NOT the cause.
 - Variant 2 (`elish-ib-drop-tail=2`, the client's multi-buffer IBs lose their last two dwords: CP_WAIT_MEM_WRITES 0x70928000 and CP_WAIT_FOR_IDLE 0x70268000; the one-buffer self test keeps its tail): `ELISH IB 1 ... ib-valid=4089 ib-req=4091 mode=0/2`, `sub 6/3`, `HANG st00800005 0/0/20000 ra6/a6`, gpu=1/0, gpu-done=0. The tail wait is not the cause either.
 - So the CP stops earlier in the stream, before the tail; the next step is bisecting the IB content itself (cut at packet boundaries) rather than the submission shape.
+
+## 2026-12-10 packet-boundary bisect at 25/50/75% (boot-cb-c25, boot-cb-c50, boot-cb-c75)
+
+- `elish-ib-cut-pct=N` cuts every client (multi-buffer) IB at the last packet boundary <= N% of the entry; the one-buffer self test is untouched.
+- 25%: entry 229 dwords -> submitted 156 B (39 dwords). `sub 9/5`, HANG `st00800005 ... rd9/d9`, gpu=1/0, retired=4/6, **gpu-done=0**.
+- 50%: entry 161 dwords -> submitted 68 B (17 dwords, the next packet crossed 50%). `sub 11/8`, HANG `... rfb/fb`, gpu=3/0, retired=3/5, **gpu-done=2**.
+- 75%: entry ~240 dwords -> submitted 720 B (180 dwords). `sub 11/7`, HANG `... rfb/fb`, gpu=3/0, retired=3/5, **gpu-done=2**.
+- Non-monotone: a 17-dword prefix (prologue only) completes and yields gpu-done>0, a 39-dword prefix does not, and a 180-dword prefix again completes some frames. A "last packet boundary" is not a safe stopping point for the GPU (an early cut can stop between a CP_SET_DRAW_STATE enable and its use), so the useful signal is only the 17-vs-39 comparison: the packets between those two prefixes are implicated. HANG rows remain in all three runs (outstanding submissions after the truncated ones).

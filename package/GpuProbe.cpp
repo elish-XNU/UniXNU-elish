@@ -1434,15 +1434,17 @@ void publishRow(const char *what) {
 }
 
 /* Experiments only: [0] submit only the first buffer, [1] dwords cut from every submitted buffer's end. */
-extern "C" {extern uint32_t native_adreno_ib_one;extern uint32_t native_adreno_ib_drop_tail;}
+extern "C" {extern uint32_t native_adreno_ib_one;extern uint32_t native_adreno_ib_drop_tail;extern uint32_t native_adreno_ib_cut_pct;}
 // The submission object on ring 0, the CP always-on counter as the GPU clock, and the published device for user clients.
 bool publish() {
     {
-        unsigned one = 0, drop = 0;
+        unsigned one = 0, drop = 0, cut = 0;
         PE_parse_boot_argn("elish-ib-one", &one, sizeof one);
         PE_parse_boot_argn("elish-ib-drop-tail", &drop, sizeof drop);
+        PE_parse_boot_argn("elish-ib-cut-pct", &cut, sizeof cut);
         native_adreno_ib_one = one;
         native_adreno_ib_drop_tail = drop;
+        native_adreno_ib_cut_pct = cut;
     }
     uint32_t *p = native_gpu_publish;
     native_gpu_step = 150;
