@@ -1435,6 +1435,21 @@ void publishRow(const char *what) {
 
 /* Experiments only: [0] submit only the first buffer, [1] dwords cut from every submitted buffer's end. */
 extern "C" {extern uint32_t native_adreno_ib_one;extern uint32_t native_adreno_ib_drop_tail;extern uint32_t native_adreno_ib_cut_pct;}
+/* The SMMU stream/context registers as the driver's own mapping shows them, captured before the first GPU frame and after it. */
+extern "C" {volatile uint32_t native_gpu_smmu_pre[16]; volatile uint32_t native_gpu_smmu_post[16];}
+static void captureSmmu(volatile uint32_t *out) {
+    const uint32_t cb = smmuBank0();
+    out[0] = smmuRead(0x00);                 // SMMU_CR0
+    out[1] = smmuRead(0x04);                 // SMMU_CR1 / GBPA
+    out[2] = smmuRead(0x20);                 // IDR0
+    out[3] = smmuRead(0x48);                 // GFSR
+    for (unsigned i = 0; i < 4; ++i) out[4 + i] = smmuRead(0x800 + 4 * kGpuSlots[i]);
+    for (unsigned i = 0; i < 4; ++i) out[8 + i] = smmuRead(0xc00 + 4 * kGpuSlots[i]);
+    out[12] = smmuRead(cb + 0x00);           // cb0 SCTLR
+    out[13] = smmuRead(cb + 0x20);           // cb0 TTBR0 low
+    out[14] = smmuRead(cb + 0x24);           // cb0 TTBR0 high
+    out[15] = 1;
+}
 // The submission object on ring 0, the CP always-on counter as the GPU clock, and the published device for user clients.
 bool publish() {
     {
@@ -1610,6 +1625,7 @@ bool metal() {
         return false;
     };
     native_gpu_step = 160;
+    captureSmmu(native_gpu_smmu_pre);
     stage = 1;
     const kern_return_t kext = OSKextLoadKextWithIdentifier("com.apple.iokit.IOGPUFamily");
     if (kext) return stop(kext);
@@ -1734,6 +1750,10 @@ void hangRows(unsigned t) {
             ? uint32_t((busy - lastBusy) * 1000000000ull / 19200000ull * 1000 / (ns - lastNs)) : 0;
         lastBusy = busy; lastNs = ns;
         const NativeAdrenoSubmitStats st = gSubmit->stats();
+        {
+            static bool postDone;
+            if (!postDone && st.submissions) {captureSmmu(native_gpu_smmu_post); postDone = true;}
+        }
         const uint32_t rptr = gpuRead(0x806), ib1 = gpuRead(0x928), rem1 = gpuRead(0x92a);
         if (st.submissions != st.completed && rptr == lastRptr && ib1 == lastIb1 && rem1 == lastRem1) hangRows(t);
         lastRptr = rptr; lastIb1 = ib1; lastRem1 = rem1;

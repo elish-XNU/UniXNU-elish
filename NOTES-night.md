@@ -242,3 +242,11 @@ Reading rules:
 - Ours: `package/GpuFirmwareA650.c` generated from alioth's `redwood_fw_a650.c` with the recorded vendor lengths — gmu 41548, sqe 31632, zap 13964. `GpuProbe.cpp:901-907` copies it to `CP_SQE_INSTR_BASE` (header dword skipped, 31628 bytes); the GPU row `sqe 31628/0` is the upload size and a zero mismatch index.
 - The reference `native_adreno_sqe_firmware_image` (sheng kit, `qcom/a740_sqe.fw`) is not in this image (no firmware.S in the build tree); only the a650 array is linked.
 - So firmware is not the difference. The next lead from the GPU row is the context report: `GPUCTX step 7 status 0 kit 0/0 routes 4 program 5/1/1 ttbr0 0 smr 00000000 s2cr 00000000` — the bring-up reports zero TTBR0/SMR/S2CR while four routes are claimed, and `sCR0=0x00270406` has USFCFG (bit 10) set. Chase the SMMU stream matching and the CP's ME/engine launch (gts has CP_SET_PSEUDO_REG/CP_CONTEXT_SWITCH_YIELD/SMMU table switch; ours is generation 6 and programs the context once).
+
+## 2026-12-10 raw SMMU stream registers (boot-cb-spre)
+
+- New capture (`native_gpu_smmu_pre/post`) reads the driver's own SMMU mapping: CR0, CR1/GBPA, IDR0, GFSR, SMR/S2CR of the four kGpuSlots {0,1,4,5}, and cb0 SCTLR/TTBR0.
+- IDR0 = 0x4c017e06 -> bit 8 (EXIDS) = 0, so the kit writes SMR = 1<<31 | sid and S2CR = bank = 0. The readback after the first frame is exactly that: `smr=80000000,80000001,80000400,80000401 s2cr=0,0,0,0`, `cr0=00270406`, `gfsr=0`, `cb=00167, 6d053000, 00020001` (SCTLR/TTBR0 lo/hi).
+- So the streams are valid (SMR.VALID set, sid 0/1/0x400/0x401 by slot), the context is enabled with a sane TTBR0, and nothing clears it after the first submission. The earlier `GPUCTX ... smr 00000000 s2cr 00000000` was the result struct's field, not a register value.
+- The print prefers post over pre; pre was captured but not printed (UsbSmoke prints one). Next rebuild can print both, but the attach verifies these same values at bring-up, so pre == post.
+- SMMU is not the cause. Back to the CP's ME/engine launch.

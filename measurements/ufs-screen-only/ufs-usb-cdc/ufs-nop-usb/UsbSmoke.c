@@ -101,6 +101,7 @@ extern void native_gpu_ib_writes(uint64_t, uint32_t, char *, size_t);
 extern void native_gpu_addr_report(uint64_t, char *, size_t);
 extern void native_gpu_smmu_dump(char *, size_t);
 extern uint32_t native_adreno_ib_one, native_adreno_ib_drop_tail, native_adreno_ib_cut_pct;
+extern volatile uint32_t native_gpu_smmu_pre[16], native_gpu_smmu_post[16];
 extern void native_gpu_smmu_fault_ack(void);
 extern volatile uint32_t native_adreno_cpib_log[4][8][10], native_adreno_cpib_count[4];
 extern volatile uint32_t native_adreno_stall_mem[4 + 3 * 17 + 4], native_adreno_stall[32];
@@ -136,6 +137,17 @@ static void elish_gpu_report(unsigned at)
             (void)qcom_usb_debug_wait_drained(300);
         }
         if (dumps++ == 0) native_gpu_smmu_fault_ack();
+    }
+    if (native_gpu_smmu_pre[15] || native_gpu_smmu_post[15]) {
+        const volatile uint32_t *p = native_gpu_smmu_post[15] ? native_gpu_smmu_post : native_gpu_smmu_pre;
+        const char *tag = native_gpu_smmu_post[15] ? "post" : "pre";
+        length = snprintf(text, sizeof(text),
+            "ELISH SMMU %s: cr0=%08x cr1=%08x id0=%08x gfsr=%08x smr=%08x,%08x,%08x,%08x s2cr=%08x,%08x,%08x,%08x cb=%08x,%08x,%08x\n",
+            tag, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11], p[12], p[13], p[14]);
+        if (length > 0 && (size_t)length < sizeof(text)) {
+            (void)qcom_usb_debug_write(text, (size_t)length);
+            (void)qcom_usb_debug_wait_drained(300);
+        }
     }
     if (native_gpu_rows[23][0]) {
         length = snprintf(text, sizeof(text), "ELISH GPUP: %s\n", native_gpu_rows[23]);
