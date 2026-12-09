@@ -1,0 +1,24 @@
+commit 4ad531a0f26c984f19c232bf660bc79f98a4986f
+Author: AnRainStu <anrainstu@gmail.com>
+Date:   Wed Dec 9 23:10:25 2026 +0800
+
+    unixnu: alias catalog components by their canonical path
+
+diff --git a/scripts/unixnu/components.py b/scripts/unixnu/components.py
+index ece8fc2..bc8a114 100644
+--- a/scripts/unixnu/components.py
++++ b/scripts/unixnu/components.py
+@@ -88,6 +88,13 @@ def official_alias(ctx, module, spec):
+     repository = repository_identity(spec.get('repository', ''))
+     if not repository.startswith('github.com/unixnu/'):
+         return False
++    # The catalog path is the authoritative identity. A submodule cloned from a
++    # public fork is still the official component when it sits at the path the
++    # catalog names; the URL only decides for modules outside that path.
++    if module.path is not None:
++        canonical = (ctx.root / spec.get('path', f"{spec['kind']}s/{spec['id']}")).resolve()
++        if Path(module.path).resolve() == canonical:
++            return True
+     legacy = spec.get('legacy_name')
+     allowed = {repository}
+     if legacy:
