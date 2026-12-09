@@ -1,7 +1,7 @@
 # UniXNU-elish
 
 > **当前状态（2026-12-07）：小米平板 5 Pro Wi-Fi 已启动原厂 iPadOS 17.7.11（21H461）；触摸、按键、Setup 跳过和用户态 root 采集均已通过，界面进入主屏幕。GPU 没有可用 Metal 设备，渲染走 CPU 拷贝。背光服务暂时关闭：它启动后数秒会卡死整机。**
-> 实验版本通过 `fastboot boot` 临时启动；仍需本地固件、构建工具和驱动输入，尚不能从干净克隆直接复现完整镜像。
+> 实验版本通过 `fastboot boot` 临时启动。干净克隆 + [外部输入表](#从干净克隆复现-build-132)可以逐字节复现 build-132；构建脚本已固定 ADT 随机种子与 FAT 时间戳，可用环境变量覆盖。
 
 设备：小米平板 5 Pro Wi-Fi（codename `elish`，SoC **SM8250-AC / 骁龙 870**，Kona）。
 
@@ -24,7 +24,78 @@
 
 未传 `smp=1` 的 30 分钟对照轮中，SpringBoard 三批都在等 `lsd`，直到 1,740 秒仍是白苹果。同一内核、ADT 和 RAM Data 仅增加 `smp=1` 后，后两批采样中 `lsd` 与 SpringBoard 均已进入主 RunLoop，原厂欢迎页持续显示到最后一帧。该轮经 `fastboot boot` 临时启动，未刷写分区，未完成 Setup。实验性 AppleKeyStore 状态服务不提供 SEP 硬件数据保护。
 
-实验源码及依赖版本见 [移植检查点](measurements/ufs-screen-only/ufs-usb-cdc/ufs-nop-usb/source-checkpoint/README.md)。仓库不包含原厂固件、生成的 GPU 固件数组、完整镜像或本地构建缓存。
+实验源码及依赖版本见 [移植检查点](measurements/ufs-screen-only/ufs-usb-cdc/ufs-nop-usb/source-checkpoint/README.md)。仓库不包含原厂固件、生成的 GPU 固件数组、完整镜像或本地构建缓存；复现所需的完整清单见下一节。
+
+## 从干净克隆复现 build-132
+
+参考镜像 `build-132-coherent-fft/boot.img` 的 SHA-256 是
+`f34c64561840347956de448059facde3ea6688e9e531518d463752b411a612c0`（203,493,376 B）。
+build-129/130/131/132 共用同一个内核（`kernel.macho` = `ae06b3cf…`，`boot.json` 的
+`kernel_sha256` = `396610f6…`）；build-132 本身是 payload-only 重建。
+
+克隆只带源码与脚本，逐字节复现还需要下表的外部输入（体积为本机实测）：
+
+| 输入 | 大小 | 获取方式 | 放置位置 |
+| --- | --- | --- | --- |
+| 主机工具链 | 606 MB | `sudo UniXNU/scripts/linux/setup-toolchain.py <repo>/measurements/qemu-baseline/host/unixnu-linux`；它会安装 `/usr/bin/{xcrun,plutil,codesign}` shim | `measurements/qemu-baseline/host` |
+| `uefi-elish` | 2.7 GB | `git clone https://github.com/elish-XNU/elish-uefi.git` @ `295859b` | 仓库根 `uefi-elish/` |
+| 原厂 kernelcache | 46 MB | 从 iPadOS 17.7.11（21H461）IPSW 取 `kernelcache.release.ipad7.decompressed` | `measurements/qemu-baseline/source-trial/ipsw/21H461/` |
+| `.cache/inputs` | 154 MB | 见 `HANDOFF-2026-12-07.md` §2.2（UFS/verified-root/virtio/data/addon/qca/DSP 固件/sdk/adreno650） | `.cache/inputs/` |
+| `.cache/ref` | 482 MB | `UniXNU-umi`、`UniXNU-sheng`、`UniXNU-gts7xlwifi`、`fft-adreno650`、`QcaBluetooth`、`Ath12kWifi-28de` 等 | `.cache/ref/` |
+| `usb-source` | 1.1 MB | QcomXnuUsbDebug 模块快照 | `.../ufs-nop-usb/.cache/usb-source` |
+| `GpuFirmwareA650.c` | 262,795 B | 由文件头记录的 K40 工作区数组生成 | `package/` |
+| `ram-block` 归档 | 1.3 MB | 从早期构建树复制 `build/ram-block/` | `out/elish/tree/build/ram-block` |
+| `.config` | 3,460 B | `unixnu defconfig elish_ufs_defconfig`（见下） | `out/elish/.config` |
+| 未提交补丁/脚本 | 188 KB | `elishxnu/UniXNU` 工作树的 9 个补丁 + 6 个脚本；文件名见 `HANDOFF` §6.5 | `UniXNU/` |
+| 参考内核 | 147 MB | build-129..132 共用的 `kernel.macho` + `kernel.json` | `out/elish/kernel/` |
+| bwrap shims | 488 KB | 现有 `.cache/bwrap-shims`（`tcsh`/`sdk`/shim） | `.../ufs-nop-usb/.cache/bwrap-shims` |
+
+payload-only 复现（与 build-130/132 的实际生成方式一致）：
+
+```bash
+git clone -b repro-verify --recurse-submodules \
+  https://github.com/elish-XNU/UniXNU-elish.git elish-repro
+cd elish-repro
+D=measurements/ufs-screen-only/ufs-usb-cdc/ufs-nop-usb
+
+# 1) 设备仓库覆盖层（参考构建也依赖这组符号链接）：
+for n in drivers configs kits package patches; do ln -s "$PWD/$n" "$D/device/$n"; done
+
+# 2) 外部输入：已有持久目录时直接符号链接，不要复制大文件（路径按本机替换）：
+ln -s /path/to/elishxnu/.cache/inputs .cache/inputs
+ln -s /path/to/elishxnu/.cache/ref .cache/ref
+ln -s /path/to/elishxnu/uefi-elish uefi-elish
+ln -s /path/to/elishxnu/measurements/qemu-baseline measurements/qemu-baseline
+ln -s /path/to/usb-source "$D/.cache/usb-source"
+ln -s /path/to/bwrap-shims "$D/.cache/bwrap-shims"
+ln -s /path/to/GpuFirmwareA650.c package/GpuFirmwareA650.c
+cp -a /path/to/ram-block measurements/ufs-screen-only/out/elish/tree/build/ram-block
+# 未提交补丁/脚本：按 HANDOFF §6.5 的清单复制到 UniXNU/ 工作树。
+
+# 3) 生成配置：
+( cd UniXNU && ./unixnu defconfig elish_ufs_defconfig \
+    -D ../measurements/ufs-screen-only/ufs-usb-cdc/ufs-nop-usb/device \
+    --out ../measurements/ufs-screen-only/out )
+# 4) 放入参考内核：
+K=measurements/ufs-screen-only/out/elish/kernel
+mkdir -p "$K"; cp /path/to/kernel.macho "$K"/kernel.macho; cp /path/to/kernel.json "$K"/kernel.json
+# 5) 复制 .cache/inputs/scripts/build-132.sh 到克隆，改 cd 与 --output，并加 ELISH_PAYLOAD_ONLY=1：
+ELISH_PAYLOAD_ONLY=1 bash ./build-132-local.sh
+sha256sum /path/from/--output/boot.img   # f34c6456…12c0
+```
+
+`build.sh` 现在默认固定：
+
+- `ELISH_ADT_RANDOM_SEED`（ADT `/chosen/random-seed`，默认 build-132 的 64 字节参考值）；
+- `SOURCE_DATE_EPOCH`（FAT 卷标时间戳，默认 `1796657412` = build-132 的构建时刻）。
+
+两者都可用环境变量覆盖；生产/非复现构建应给 `ELISH_ADT_RANDOM_SEED` 换成新随机值。
+`ELISH_PAYLOAD_ONLY=1` 跳过内核重建，复用 `out/elish/kernel/` 里的内核。
+
+> 完整内核重建（不带 `ELISH_PAYLOAD_ONLY=1`）目前还不能从干净克隆一次通过：UniXNU 工作树的
+> 未提交补丁在 bootstrap + 正式两遍之间不幂等（`native-text-fixup.patch` 与
+> `zzzzz-text-fixup-diag.patch` 重叠）。逐字节复现走 payload-only 路径；修复补丁序列后再把
+> 内核也纳入字节级证明。
 
 ## 历史移植准备资料（以下为 2026-10-23 前期规划）
 
