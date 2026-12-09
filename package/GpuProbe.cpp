@@ -1149,10 +1149,9 @@ NativeAdrenoAbiDeviceInfo kDeviceInfo = {0x06050002u, 0x120000u, 0, 0x1fffffffff
 extern "C" const char native_adreno_driver_variant[] __attribute__((weak_import));
 extern "C" void native_gpu_driver_report(char *out, size_t cap) {
     if (!out || !cap) return;
-    snprintf(out, cap, "variant=%s GpuClientVaStart=0x%llx kDeviceInfo.va_start=0x%llx va_size=0x%llx end=0x%llx",
+    snprintf(out, cap, "variant=%s kDeviceInfo.va_start=0x%llx va_size=0x%llx end=0x%llx",
              &native_adreno_driver_variant ? native_adreno_driver_variant : "unknown",
-             (unsigned long long)GpuClientVaStart, (unsigned long long)kDeviceInfo.va_start,
-             (unsigned long long)kDeviceInfo.va_size,
+             (unsigned long long)kDeviceInfo.va_start, (unsigned long long)kDeviceInfo.va_size,
              (unsigned long long)(kDeviceInfo.va_start + kDeviceInfo.va_size));
 }
 /* A GPU address is in the kernel VM only in the fft-adreno650 path (one VM); the Adreno740/gts
