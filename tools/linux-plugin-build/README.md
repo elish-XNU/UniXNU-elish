@@ -53,14 +53,13 @@ ELISH_IOS_SDK=... ELISH_LLVM=... TURNIP_DYLIB=... LIDID=... METAL2VULKAN=... ./b
 NO_BRIDGE=1 ... ./build-plugin-linux.sh
 ```
 
-Full-rebuild caveat: at this submodule revision `scripts/build-adreno-metal-bridge.py`
-has an **empty** `PATCHES` list, and the recorded translator patches (four
-qualified ones plus the RGB10A82PXR10 -> B8G8R8A8 one, which also exists as
-`patches/metal2vulkan-format-550.patch` in this repository) are not committed
-under `drivers/AdrenoMetal/bridge/patches/`. A full run therefore rebuilds the
-*untranslated* runtime and refuses a checkout that already carries the patches.
-Until those patch files are committed to the AdrenoMetal submodule and listed in
-`PATCHES`, use `NO_BRIDGE=1` with a `BRIDGE_A` built from the qualified source.
+The five recorded translator patches (including the RGB10A82PXR10 ->
+B8G8R8A8 format mapping) are committed under
+`drivers/AdrenoMetal/bridge/patches/` in the `elish-XNU/AdrenoMetal` fork and
+listed in `scripts/build-adreno-metal-bridge.py` in their recorded order, so a
+full run reproduces the qualified runtime from a clean checkout.  The order is
+part of the runtime identity (shader-cache key); the 550 patch is the only one
+that touches `metal/format/mod.rs` and is pinned last.
 
 Output: `<UniXNU>/build/adreno-metal-plugin/NativeAdrenoMetal.bundle`
 (`NativeAdrenoMetal` + `libvulkan_freedreno.dylib` + `Info.plist` +
