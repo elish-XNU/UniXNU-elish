@@ -276,3 +276,10 @@ Reading rules:
 - Inserted a single `CP_SMMU_TABLE_UPDATE` (0x53; TTBR0 lo, TTBR0 hi|ASID<<16, CONTEXTIDR 0, CONTEXTBANK 0) at the head of the generation-6 prologue, with cb0's own TTBR0/ASID (base 0x16d053000, ASID 2). CP_SET_PSEUDO_REG was not added (SMMU_INFO needs the preemption record/SMMU-info BO).
 - Result: no frame was accepted at 30 s (`accepted=0`, `gpu=0/0`), and the capture was interrupted after ~30 s (REBOOT timed out, only a partial screenshot stream). So feeding the CB's TTBR0 to the CP's own table switch makes the board worse, not better.
 - Disabled the call (kept the ring capability); baseline behaviour to be restored by the next build.
+
+## 2026-12-10 preemption port: premise checked first
+
+- gts's `NativeAdrenoRing::setPreempt` / `NativeAdrenoSubmit::setPreemption` have **no caller** outside their tests: gts's `package/GpuProbe.cpp` never enables preemption.
+- The infrastructure is for preemption **between two rings** (a record of 4192 KiB + a 4 KiB SMMU info page per ring, `NativeAdrenoPreempt.h:17-18`); a single-ring board has nothing to switch between, and Linux's a650 without preemption runs the same a6xx_submit sequence we already emit.
+- gts's own evidence (`docs/evidence/periph15-bootlog.txt:12`) shows `SWAP calls=1438 accepted=1 ... COPY calls=2 ... retired=1438` — the CPU/legacy display copy, no `gpu-done`, no Metal frame. So "gts renders and we do not" is not supported by its evidence.
+- Decision: do not allocate/emit the preemption chain yet; step 1 would only add ~8 MiB of dead BOs. Verify the assumption (a gts boot that shows GPU frames) or compare kernel configuration/bring-up values instead.
