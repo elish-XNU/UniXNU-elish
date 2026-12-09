@@ -195,7 +195,8 @@ if [[ ! -f "$tree/build/display-analysis/mobile-graphics-legacy-abi.json" ]]; th
     printf '%s\n' '{"runtime_metadata_checkpoint_sha256":"3044c2beff552911605994c0dc7aa73182066cbb5aed0b396999ceeb5a96da2b"}' > "$tree/build/display-analysis/mobile-graphics-legacy-abi.json"
 fi
 if [[ ${ELISH_GPU:-0} == 1 ]]; then
-    export ADRENO650_DRIVER=${ELISH_ADRENO650_DRIVER:?set ELISH_ADRENO650_DRIVER to the A650 checkout}
+    # The A650 driver is a UniXNU submodule; the environment only overrides a local checkout.
+    export ADRENO650_DRIVER=${ELISH_ADRENO650_DRIVER:-$root/UniXNU/drivers/Adreno650}
     export ADRENO650_KITS=${ELISH_ADRENO650_KITS:-$tree/kits}
     export ADRENO650_PACKAGE="$tree/kits/elish"
 fi
