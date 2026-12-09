@@ -1,6 +1,9 @@
 # UniXNU-elish
 
-> **当前状态（2026-12-07）：小米平板 5 Pro Wi-Fi 已启动原厂 iPadOS 17.7.11（21H461）；触摸、按键、Setup 跳过和用户态 root 采集均已通过，界面进入主屏幕。GPU 没有可用 Metal 设备，渲染走 CPU 拷贝。背光服务暂时关闭：它启动后数秒会卡死整机。**
+> **状态只写可核验的事实，每条都要能指到日志行、提交 sha 或 `文件:行号`。没有证据的推测一律不写进本文件。**
+>
+> 已核验（2026-12-10）：内核 `396610f6` 在 build-105 / 109 / 132 / 133 中是同一个二进制（各自 `boot.json` 的 `kernel_sha256`）。build-132 起 Metal 用户端打开返回 `0xe00002e2`，帧由 CPU 拷贝进扫描缓冲（`.cache/inputs/evidence/boot-132/elish-lines.txt`）。
+> 未核验：build-105 曾出现 `gpu-done=33`（12-07 会话记录），未复验，也未定位其与当前差异的因果关系。
 > 实验版本通过 `fastboot boot` 临时启动。干净克隆 + [外部输入表](#从干净克隆复现-build-132)可以逐字节复现 build-132；构建脚本已固定 ADT 随机种子与 FAT 时间戳，可用环境变量覆盖。
 
 设备：小米平板 5 Pro Wi-Fi（codename `elish`，SoC **SM8250-AC / 骁龙 870**，Kona）。
@@ -14,7 +17,7 @@
 | Data | 已验证（易失） | 2 GiB RAM Data 卷可写，重启后不保留运行状态 |
 | 用户态 | 已到主屏幕 | 内核在 `elish-owner-log=1` 时以 addon 的 `/private/var/ngpu/bin/adrenoprobed` 作为 init，它拉起 collector 后 exec 原厂 `launchd`；SpringBoard、backboardd 运行，`Setup` 不启动 |
 | 用户态 root | 已验证（实验） | 上述 collector 以 uid 0 运行并经 CDC 回传统一日志；不使用越狱工具。addon 缺这个二进制时内核回退到原厂 launchd（`owner log init unavailable`） |
-| Adreno 650 | 部分通过 | GX 上电、CP 初始化、加速器注册和 Metal 插件加载通过；但所有 Metal 用户端打开都返回 `0xe00002e2`，metal2vulkan 不发布设备，GPU 帧交接未启用，渲染回退到 QuartzCore 软件路径（每帧约 30 ms 的 CPU 拷贝进扫描缓冲，上限约 30 fps） |
+| Adreno 650 | 未通过（有具体失败点） | 实测：`ELISH GPU DIAG ... res=e00002e2` 与 `ELISH SWAP accepted=5 gpu-done=0`（`.cache/inputs/evidence/boot-132/elish-lines.txt`）。`0xe00002e2` 由驱动在交出用户端之前返回，返回位置待定位（见 HANDOFF §5 未完成项）。历史对照：build-105 曾 `gpu-done=33`，未复验 |
 | 显示 | 已验证 | 1600×2560 GOP 帧缓冲，2× UI 缩放；主屏幕、设置分栏与状态栏均能正常呈现 |
 | Setup Assistant | 已跳过 | 内核在挂载 Data 后写入 `com.apple.purplebuddy` 等偏好并直达主屏幕；原厂 `Setup` 不再启动 |
 | 用户态日志 | 部分通过 | root 采集器经 USB CDC 回传 launchd 文本；统一日志仍报 `OSLogStore missing` |
