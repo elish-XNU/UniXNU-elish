@@ -40,6 +40,15 @@ extern volatile uint32_t native_legacy_formats[10];
 extern volatile uint64_t native_legacy_early_failures, native_legacy_swap_timeouts;
 extern volatile uint64_t native_legacy_copy_sum, native_legacy_copy_max;
 extern volatile uint64_t native_legacy_vsync_events[6], native_gop_gpu_completions, native_gop_gpu_abandoned;
+extern volatile uint64_t native_gop_wait_stats[7];
+extern volatile uint32_t native_gop_wait_reasons[4];
+extern volatile uint64_t native_gop_complete_calls, native_gop_complete_errors;
+extern volatile uint32_t arm_smmu_attach_calls, arm_smmu_attach_ok, arm_smmu_attach_fail;
+extern volatile uint32_t arm_smmu_attach_sid[8], arm_smmu_attach_cnt[8];
+extern volatile uint32_t native_gpu_smmu_attach_calls, native_gpu_smmu_attach_status;
+extern volatile uint32_t native_gmu_smmu_attach_calls, native_gmu_smmu_attach_status;
+extern volatile uint32_t native_adreno_ib_submit_words, native_adreno_ib_reg_value, native_adreno_ib_base_lo;
+extern volatile uint32_t native_adreno_submit_dump[8];
 extern volatile unsigned native_legacy_vsync_hz;
 #endif
 #if ELISH_GPU_TRACE
@@ -79,6 +88,10 @@ extern struct elish_gpu_open native_adreno_open_log[8];
 extern volatile uint32_t native_adreno_open_log_count;
 extern struct elish_gpu_diag native_adreno_metal_diag;
 extern char native_adreno_metal_rows[48][96];
+/* The driver's last four submitted IBs (fence, iova low/high, bytes, first 28 words) and the
+ * stall snapshot (fault words, three 17-word IB windows, mapping handles). */
+extern volatile uint32_t native_adreno_ib_log[4][4 + 28], native_adreno_ib_log_count;
+extern volatile uint32_t native_adreno_stall_mem[4 + 3 * 17 + 4], native_adreno_stall[32];
 
 /* The GPU probe runs before launchd; its rows otherwise reach CDC only at the timed reset. */
 static void elish_gpu_report(unsigned at)
@@ -143,6 +156,36 @@ static void elish_gpu_report(unsigned at)
         (void)qcom_usb_debug_write(text, (size_t)length);
         (void)qcom_usb_debug_write("\n", 1);
         (void)qcom_usb_debug_wait_drained(300);
+    }
+    /* The last two Turnip submissions' IBs: base, byte size and the first 32 bytes. */
+    if (native_adreno_ib_log_count) {
+        const uint32_t newest = native_adreno_ib_log_count - 1;
+        for (unsigned back = 0; back < 2 && back < native_adreno_ib_log_count; ++back) {
+            const volatile uint32_t *r = native_adreno_ib_log[(newest - back) & 3];
+            char line[256];
+            int n = snprintf(line, sizeof(line), "ELISH IB %u: fence=%u base=%08x%08x size=%u head=",
+                             back, r[0], r[2], r[1], r[3]);
+            for (unsigned k = 4; k < 12 && n > 0 && (size_t)n < sizeof(line) - 9; ++k)
+                n += snprintf(line + n, sizeof(line) - (size_t)n, "%08x", r[k]);
+            if (n > 0 && (size_t)n < sizeof(line) - 1) {
+                line[n++] = '\n';
+                line[n] = 0;
+                (void)qcom_usb_debug_write(line, (size_t)n);
+                (void)qcom_usb_debug_wait_drained(300);
+            }
+        }
+    }
+    {
+        char line[800];
+        int n = snprintf(line, sizeof(line), "ELISH STALLMEM: fence=%u n=%u", native_adreno_stall[0], native_adreno_stall[1]);
+        for (unsigned k = 0; k < 4 + 3 * 17 + 4 && n > 0 && (size_t)n < sizeof(line) - 10; ++k)
+            n += snprintf(line + n, sizeof(line) - (size_t)n, " %08x", native_adreno_stall_mem[k]);
+        if (n > 0 && (size_t)n < sizeof(line) - 1) {
+            line[n++] = '\n';
+            line[n] = 0;
+            (void)qcom_usb_debug_write(line, (size_t)n);
+            (void)qcom_usb_debug_wait_drained(300);
+        }
     }
 }
 #endif
@@ -420,6 +463,25 @@ static void elish_screenshot_worker(void *arg, wait_result_t result)
                         (unsigned long long)native_legacy_vsync_events[4], (unsigned long long)native_legacy_vsync_events[0],
                         (unsigned long long)native_legacy_vsync_events[2], (unsigned long long)native_legacy_vsync_events[1],
                         (unsigned long long)native_legacy_vsync_events[3], (unsigned long long)native_legacy_vsync_events[5]);
+                    if (length > 0 && (size_t)length < sizeof(text)) {
+                        (void)qcom_usb_debug_write(text, (size_t)length);
+                        (void)qcom_usb_debug_wait_drained(300);
+                    }
+                    length = snprintf(text, sizeof(text),
+                        "ELISH WAIT: reasons=%llu,%llu,%llu,%llu stats=%llu,%llu,%llu,%llu,%llu,%llu,%llu complete=%llu/%llu smmu=%u/%u/%u ids=%u,%u n=%u,%u gpu=%u/%u gmu=%u/%u ib-submit=%u ib-reg=%u ib-base=%x w=%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x\n",
+                        (unsigned long long)native_gop_wait_reasons[0], (unsigned long long)native_gop_wait_reasons[1],
+                        (unsigned long long)native_gop_wait_reasons[2], (unsigned long long)native_gop_wait_reasons[3],
+                        (unsigned long long)native_gop_wait_stats[0], (unsigned long long)native_gop_wait_stats[1],
+                        (unsigned long long)native_gop_wait_stats[2], (unsigned long long)native_gop_wait_stats[3],
+                        (unsigned long long)native_gop_wait_stats[4], (unsigned long long)native_gop_wait_stats[5],
+                        (unsigned long long)native_gop_wait_stats[6], (unsigned long long)native_gop_complete_calls, (unsigned long long)native_gop_complete_errors,
+                        arm_smmu_attach_calls, arm_smmu_attach_ok, arm_smmu_attach_fail,
+                        arm_smmu_attach_sid[0], arm_smmu_attach_sid[1], arm_smmu_attach_cnt[0], arm_smmu_attach_cnt[1],
+                        native_gpu_smmu_attach_calls, native_gpu_smmu_attach_status,
+                        native_gmu_smmu_attach_calls, native_gmu_smmu_attach_status,
+                        native_adreno_ib_submit_words, native_adreno_ib_reg_value, native_adreno_ib_base_lo,
+                        native_adreno_submit_dump[0],native_adreno_submit_dump[1],native_adreno_submit_dump[2],native_adreno_submit_dump[3],
+                        native_adreno_submit_dump[4],native_adreno_submit_dump[5],native_adreno_submit_dump[6],native_adreno_submit_dump[7]);
                     if (length > 0 && (size_t)length < sizeof(text)) {
                         (void)qcom_usb_debug_write(text, (size_t)length);
                         (void)qcom_usb_debug_wait_drained(300);
