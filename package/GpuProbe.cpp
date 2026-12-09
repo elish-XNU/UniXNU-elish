@@ -1174,6 +1174,45 @@ extern "C" void native_gpu_iova_report(char *out, size_t cap) {
                        (unsigned long long)base, (unsigned long long)bytes, permissions, (unsigned)status);
     }
 }
+/* The first 64 dwords of the BO the CP stopped in, and a PM4 type/opcode walk over them. */
+extern "C" void native_gpu_ib_report(char *raw, size_t rawcap, char *parse, size_t parsecap) {
+    if (!raw || !rawcap || !parse || !parsecap) return;
+    NativeAdrenoVm *vm = NativeAdrenoGpuContextVm();
+    uint32_t words[64] = {};
+    const uint64_t address = 0x25e36000ull;
+    const IOReturn status = vm ? vm->peekWords(address, words, 64) : kIOReturnNotReady;
+    size_t at = snprintf(raw, rawcap, "addr=%llx st=%x", (unsigned long long)address, (unsigned)status);
+    for (unsigned i = 0; i < 64 && at < rawcap; ++i)
+        at += snprintf(raw + at, rawcap - at, " %08x", words[i]);
+    size_t p = 0, pos = 0;
+    unsigned packets = 0;
+    while (pos < 64 && packets < 12 && p < parsecap) {
+        const uint32_t header = words[pos];
+        const unsigned type = (header >> 28) & 0xf;
+        if (type == 7) {
+            const unsigned opcode = (header >> 16) & 0x7f, count = header & 0x3fff;
+            const char *name = opcode == 0x10 ? "CP_NOP" : opcode == 0x12 ? "CP_WAIT_MEM_WRITES" :
+                               opcode == 0x26 ? "CP_WAIT_FOR_IDLE" : opcode == 0x3c ? "CP_WAIT_REG_MEM" :
+                               opcode == 0x3d ? "CP_MEM_WRITE" : opcode == 0x3f ? "CP_INDIRECT_BUFFER" :
+                               opcode == 0x46 ? "CP_EVENT_WRITE" : "?";
+            const int waits = opcode == 0x12 || opcode == 0x26 || opcode == 0x3c;
+            p += snprintf(parse + p, parsecap - p, "%s%zu:t7 op=%02x(%s) cnt=%u%s",
+                          packets ? " | " : "", pos, opcode, name, count, waits ? " WAIT" : "");
+            pos += 1 + count;
+        } else if (type == 4) {
+            const unsigned reg = header & 0xffff, count = (header >> 16) & 0x3fff;
+            p += snprintf(parse + p, parsecap - p, "%s%zu:t4 reg=%x cnt=%u",
+                          packets ? " | " : "", pos, reg, count);
+            pos += 1 + (count ? count : 1);
+        } else {
+            p += snprintf(parse + p, parsecap - p, "%s%zu:t%u h=%08x",
+                          packets ? " | " : "", pos, type, header);
+            pos += 1;
+        }
+        ++packets;
+    }
+    if (!packets) snprintf(parse, parsecap, "no packets");
+}
 NativeAdrenoSubmit *gSubmit;
 NativeAdrenoTimer *gTimer;
 NativeAdrenoTimeIo gTimerIo{nullptr, naRead};
