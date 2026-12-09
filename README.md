@@ -92,10 +92,13 @@ sha256sum /path/from/--output/boot.img   # f34c6456…12c0
 两者都可用环境变量覆盖；生产/非复现构建应给 `ELISH_ADT_RANDOM_SEED` 换成新随机值。
 `ELISH_PAYLOAD_ONLY=1` 跳过内核重建，复用 `out/elish/kernel/` 里的内核。
 
-> 完整内核重建（不带 `ELISH_PAYLOAD_ONLY=1`）目前还不能从干净克隆一次通过：UniXNU 工作树的
-> 未提交补丁在 bootstrap + 正式两遍之间不幂等（`native-text-fixup.patch` 与
-> `zzzzz-text-fixup-diag.patch` 重叠）。逐字节复现走 payload-only 路径；修复补丁序列后再把
-> 内核也纳入字节级证明。
+> 完整内核重建（不带 `ELISH_PAYLOAD_ONLY=1`）现在可以从干净克隆跑通：`build.sh` 在缺少
+> 编译记录时会先跑一次 bootstrap，且补丁器在每次进入时按倒序撤销已应用补丁、再按名字重放，
+> 因此 bootstrap 与正式两遍是幂等的（UniXNU `scripts/build-xnu-4k-baseline.sh`）。
+> 但完整重建**不保证与参考镜像字节一致**：参考内核的版本串是
+> `Darwin Kernel Version 23.6.0: Sun Dec 6 19:55:07 HKT 2026`，当前工作树的补丁在其后仍有
+> 新增/修改，`KERNEL_BUILD_DATE` 与构建路径也不同。逐字节复现仍走 payload-only + 参考内核；
+> 完整重建用于验证构建能跑通并产出 boot.img。细节见 `HANDOFF` §6.6。
 
 ## 历史移植准备资料（以下为 2026-10-23 前期规划）
 
