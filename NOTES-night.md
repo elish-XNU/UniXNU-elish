@@ -169,3 +169,12 @@ Reading rules:
 - RBBM_STATUS at the stall is 0x00800005: CP_BUSY + AHB busy + GPU_BUSY, but A2D_BUSY/CCU/UCHE all 0 -> the blit engine is idle; the CP spins in SQE firmware (pc 0xcaa) after the IB's final CP_WAIT_MEM_WRITES.
 - gts's kernel has no A2D/CP_BLIT code (its only "rotation" mentions are a GPU-reset note); the Turnip dylib is the same Mesa on both boards, so gts is not avoiding A2D.
 - Next: bisect the client IB at packet boundaries (cut before the last CP_BLIT at 537, after it at 539, after the events at 571) with a boot-arg size cap, to name the packet the wait is stuck behind; only if the blit is the trigger, switch the frame copy off A2D.
+
+## 2026-12-10 GPU self-test isolated (boot-cb-st)
+
+- The self-test was never skipped: it is on by default (`pipa-gpu-selftest=0` only turns it off); its row (kRowPublish=23) simply was not in the USB line. Now printed as `ELISH GPUP:`.
+- Result: `PUBLISH ok submit 0 timer 0 publish 0 | uc 36/36 first 0 at 0 cpumap 0 | rounds 4 4` — both user-client rounds return 4/4 (two BOs, three `CP_MEM_WRITE`, fence wait, CPU read-back). So the CP microcode, ring, framed fence and user-client path all work.
+- The self-test contains **no blit/A2D**, so it does not exercise the A2D engine.
+- Ring comparison (fft-adreno650 vs gts7xlwifi, generation 7): the framed fence is identical (`CP_SCRATCH(seqno)`, BR thread, CCU invalidate depth/color, BV thread, `CACHE_FLUSH_TS` -> fence+12, BR thread, `CP_WAIT_TIMESTAMP`, `CACHE_FLUSH_TS|IRQ` -> fence+4, both threads, `CP_SET_MARKER`). gts adds `CP_SET_PSEUDO_REG`(0x56), `CP_SET_AMBLE`(0x55), `CP_CONTEXT_SWITCH_YIELD`(0x6b), `CP_SMMU_TABLE_UPDATE` and timeline stamps; fft's ring has none.
+- The stuck client stream carries three `CP_SET_AMBLE` packets: addr `2002b000`/112 dwords/type 1 (BIN_PREAMBLE), then addr 0 type 0 (PREAMBLE), addr 0 type 2 (POSTAMBLE). No Mesa source emits CP_SET_AMBLE and fft's ring never sets an amble; the 0x2002b000 address is fixed across boots. Origin still unconfirmed (needs a check on who writes that BO).
+- Next: settle who writes 2002b000 (add a peek of that BO's owner at hang time), and port gts's amble/pseudo-reg/yield ring support if the CP is expected to fetch a record nobody provided.

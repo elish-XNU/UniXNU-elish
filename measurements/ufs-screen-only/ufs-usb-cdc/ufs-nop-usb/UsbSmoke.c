@@ -122,6 +122,13 @@ static void elish_gpu_report(unsigned at)
         (void)qcom_usb_debug_write(text, (size_t)length);
         (void)qcom_usb_debug_wait_drained(300);
     }
+    if (native_gpu_rows[23][0]) {
+        length = snprintf(text, sizeof(text), "ELISH GPUP: %s\n", native_gpu_rows[23]);
+        if (length > 0 && (size_t)length < sizeof(text)) {
+            (void)qcom_usb_debug_write(text, (size_t)length);
+            (void)qcom_usb_debug_wait_drained(300);
+        }
+    }
     length = 0;
     for (unsigned i = 0; i < 12; ++i)
         if (native_adreno_metal_askers[i].name[0])
