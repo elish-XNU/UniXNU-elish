@@ -100,6 +100,7 @@ extern void native_gpu_a2d_scan(uint64_t, uint32_t, char *, size_t);
 extern void native_gpu_ib_writes(uint64_t, uint32_t, char *, size_t);
 extern void native_gpu_addr_report(uint64_t, char *, size_t);
 extern void native_gpu_smmu_dump(char *, size_t);
+extern uint32_t native_adreno_ib_one, native_adreno_ib_drop_tail;
 extern void native_gpu_smmu_fault_ack(void);
 extern volatile uint32_t native_adreno_cpib_log[4][8][10], native_adreno_cpib_count[4];
 extern volatile uint32_t native_adreno_stall_mem[4 + 3 * 17 + 4], native_adreno_stall[32];
@@ -197,8 +198,9 @@ static void elish_gpu_report(unsigned at)
         for (unsigned back = 0; back < 2 && back < native_adreno_ib_log_count; ++back) {
             const volatile uint32_t *r = native_adreno_ib_log[(newest - back) & 3];
             char line[256];
-            int n = snprintf(line, sizeof(line), "ELISH IB %u: fence=%u base=%08x%08x size=%u ib-valid=%u ib-req=%u stop=%u/%08x/%u head=",
+            int n = snprintf(line, sizeof(line), "ELISH IB %u: fence=%u base=%08x%08x size=%u ib-valid=%u ib-req=%u mode=%u/%u stop=%u/%08x/%u head=",
                              back, r[0], r[2], r[1], r[3], native_adreno_ib_used[0], native_adreno_ib_used[1],
+                             native_adreno_ib_one, native_adreno_ib_drop_tail,
                              native_adreno_ib_stop[0], native_adreno_ib_stop[1], native_adreno_ib_stop[2]);
             for (unsigned k = 4; k < 12 && n > 0 && (size_t)n < sizeof(line) - 9; ++k)
                 n += snprintf(line + n, sizeof(line) - (size_t)n, "%08x", r[k]);

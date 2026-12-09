@@ -192,3 +192,10 @@ Reading rules:
 - Full GPU-SMMU dump added (`ELISH SMMU`, global page + cb0 at 0x8000). Global: sCR0=0x00270406, sGFSR=0, GFSYNR0..2=0 -> no stream/SID fault at all. cb0: SCTLR=0x167, TTBR0=0x00020001_6ca51000, TCR=0x80802020, 0x58=0x00000400, FAR 0x60/0x64 = 0xbe63b4a3/0x0000e671, FSYNR0=0x0003005d, FSYNR1=0xfd.
 - `0x400` is not in the kit's fault mask (`FSR_FAULT=0xc00001fe`, ArmSmmu4KProgram.c:3), and writing 0xffffffff to cb+0x58 (the same W1C the kit does at ProgramDisabledContext) leaves it 0x400, with FAR/FSYNR byte-identical, at both 30 s and 120 s. So it is a static config/read-only bit and the FAR/FSYNR are stale power-on register contents, not a fault. The earlier `FAULTS cb0 fsr 400 ...` readings were misleading.
 - SMMU is ruled out. Back to the CP: ring drained, IB fully fetched, all engines idle, CP_BUSY with SQE at pc 0xcaa, stuck after the IB's final CP_WAIT_MEM_WRITES. Next A/B: split a submission's several buffers into single-buffer submissions (or submit only buffer 0) to test the IB1/IB2 chain path.
+
+## 2026-12-10 A/B on the two submission hypotheses (boot-cb-one3, boot-cb-drop)
+
+- Variant 1 (`elish-ib-one=1`, only buffers[0] of a multi-buffer submission is put in the ring): first build had `word_count = SubmitIbWords` (3, the payload count) which cut the CP_INDIRECT_BUFFER packet itself -> the self test's submit returned `e00002d6` (aborted) and the GPU never came up. Fixed to `1 + SubmitIbWords` (4); then self test ok 36/36.
+  With the fix: `sub 9/5` (4 submissions outstanding), `HANG st00800005 0/0/0 rc5/c5`, gpu=1/0, gpu-done=0. Second buffer/IB2 is NOT the cause.
+- Variant 2 (`elish-ib-drop-tail=2`, the client's multi-buffer IBs lose their last two dwords: CP_WAIT_MEM_WRITES 0x70928000 and CP_WAIT_FOR_IDLE 0x70268000; the one-buffer self test keeps its tail): `ELISH IB 1 ... ib-valid=4089 ib-req=4091 mode=0/2`, `sub 6/3`, `HANG st00800005 0/0/20000 ra6/a6`, gpu=1/0, gpu-done=0. The tail wait is not the cause either.
+- So the CP stops earlier in the stream, before the tail; the next step is bisecting the IB content itself (cut at packet boundaries) rather than the submission shape.
