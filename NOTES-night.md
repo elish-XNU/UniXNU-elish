@@ -250,3 +250,10 @@ Reading rules:
 - So the streams are valid (SMR.VALID set, sid 0/1/0x400/0x401 by slot), the context is enabled with a sane TTBR0, and nothing clears it after the first submission. The earlier `GPUCTX ... smr 00000000 s2cr 00000000` was the result struct's field, not a register value.
 - The print prefers post over pre; pre was captured but not printed (UsbSmoke prints one). Next rebuild can print both, but the attach verifies these same values at bring-up, so pre == post.
 - SMMU is not the cause. Back to the CP's ME/engine launch.
+
+## 2026-12-10 gts vs our gen6 submission packets
+
+- Present in both: `CP_ME_INIT` (0x48, a6xx form: mask 0x2f, 3 hardware contexts, 0x20000000, zeros — NativeAdrenoCpInit.cpp) and `CP_APRIV_CNTL` (0x844 = bits 6,5,3,2,1, GpuProbe.cpp hwInit). Both used by our image.
+- gts-only packets: `CP_SET_PSEUDO_REG` (0x56; 12 dwords of (pseudo reg, addr lo, addr hi) for SMMU_INFO, NON_SECURE_SAVE, NON_PRIV_SAVE, COUNTER), `CP_SET_AMBLE` (0x55, KMD postamble + BIN/PRE/POST ambles), `CP_CONTEXT_SWITCH_YIELD` (0x6b), `CP_SMMU_TABLE_UPDATE` (0x53 in the context entry), and the timeline stamps (CP_REG_TO_MEM/CP_MEM_WRITE into stamp slots).
+- All of them are preemption/timeline machinery: `setPreempt(record, smmu_info, bv_rptr)` requires KMD BOs (preemption record, SMMU info page, BV rptr) that our probe does not allocate. Linux a650 without preemption runs the plain a6xx_submit sequence we already emit, so none is a single packet to add.
+- Next: compare the hw_init register set with gts's (CP_MISC_CFG, CP_SQE_CNTL, CP_MEMPOOL, CP_ME_CNTL, CP_ROQ/MEQ thresholds) for an engine-launch-affecting difference; the ring packets are not it.
