@@ -181,6 +181,19 @@ static void elish_gpu_report(unsigned at)
                 (void)qcom_usb_debug_write(line, (size_t)n);
                 (void)qcom_usb_debug_wait_drained(300);
             }
+            if (back == 0 && native_adreno_ib_used[0] > 4) {
+                char vraw[1024], vpm4[512];
+                const uint64_t base = (uint64_t)r[2] << 32 | r[1];
+                native_gpu_ib_at_report(base, native_adreno_ib_used[0] - 4, vraw, sizeof(vraw), vpm4, sizeof(vpm4));
+                (void)qcom_usb_debug_write("ELISH IBV: ", 11);
+                (void)qcom_usb_debug_write(vraw, strlen(vraw));
+                (void)qcom_usb_debug_write("\n", 1);
+                (void)qcom_usb_debug_wait_drained(300);
+                (void)qcom_usb_debug_write("ELISH PM4V: ", 12);
+                (void)qcom_usb_debug_write(vpm4, strlen(vpm4));
+                (void)qcom_usb_debug_write("\n", 1);
+                (void)qcom_usb_debug_wait_drained(300);
+            }
         }
     }
     for (unsigned i = 0; i < native_adreno_tu_count && i < 4; ++i) {
