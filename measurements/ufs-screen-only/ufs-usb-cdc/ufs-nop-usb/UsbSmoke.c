@@ -92,6 +92,8 @@ extern char native_adreno_metal_rows[48][96];
  * stall snapshot (fault words, three 17-word IB windows, mapping handles). */
 extern volatile uint32_t native_adreno_ib_log[4][4 + 28], native_adreno_ib_log_count;
 extern volatile uint32_t native_adreno_stall_mem[4 + 3 * 17 + 4], native_adreno_stall[32];
+extern void native_gpu_driver_report(char *, size_t);
+extern void native_gpu_iova_report(char *, size_t);
 
 /* The GPU probe runs before launchd; its rows otherwise reach CDC only at the timed reset. */
 static void elish_gpu_report(unsigned at)
@@ -186,6 +188,23 @@ static void elish_gpu_report(unsigned at)
             (void)qcom_usb_debug_write(line, (size_t)n);
             (void)qcom_usb_debug_wait_drained(300);
         }
+    }
+    {
+        char line[512];
+        native_gpu_driver_report(line, sizeof(line));
+        (void)qcom_usb_debug_write("ELISH DRV: ", 11);
+        (void)qcom_usb_debug_write(line, strlen(line));
+        (void)qcom_usb_debug_write("\n", 1);
+        (void)qcom_usb_debug_wait_drained(300);
+        native_gpu_iova_report(line, sizeof(line));
+        (void)qcom_usb_debug_write("ELISH IOVA: ", 12);
+        (void)qcom_usb_debug_write(line, strlen(line));
+        (void)qcom_usb_debug_write("\n", 1);
+        (void)qcom_usb_debug_wait_drained(300);
+        (void)qcom_usb_debug_write("ELISH CPSTATE: ", 15);
+        (void)qcom_usb_debug_write(native_gpu_rows[20], strlen(native_gpu_rows[20]));
+        (void)qcom_usb_debug_write("\n", 1);
+        (void)qcom_usb_debug_wait_drained(300);
     }
 }
 #endif

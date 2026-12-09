@@ -1146,6 +1146,35 @@ bool gpuInterrupt() {
 // ubwc_config for the SM8250 has macrotile_mode set; UBWC 4.0 of the SM8250).
 NativeAdrenoAbiDeviceInfo kDeviceInfo = {0x06050002u, 0x120000u, 0, 0x1fffffffff000ull, 0x20000000ull, 0x60000000ull,
                                          16, 6, 1, 4, NativeAdrenoDeviceClientIova, 0};
+extern "C" const char native_adreno_driver_variant[] __attribute__((weak_import));
+extern "C" void native_gpu_driver_report(char *out, size_t cap) {
+    if (!out || !cap) return;
+    snprintf(out, cap, "variant=%s GpuClientVaStart=0x%llx kDeviceInfo.va_start=0x%llx va_size=0x%llx end=0x%llx",
+             &native_adreno_driver_variant ? native_adreno_driver_variant : "unknown",
+             (unsigned long long)GpuClientVaStart, (unsigned long long)kDeviceInfo.va_start,
+             (unsigned long long)kDeviceInfo.va_size,
+             (unsigned long long)(kDeviceInfo.va_start + kDeviceInfo.va_size));
+}
+/* A GPU address is in the kernel VM only in the fft-adreno650 path (one VM); the Adreno740/gts
+ * path keeps each client's mappings in its own NativeAdrenoProcessVm. */
+extern "C" void native_gpu_iova_report(char *out, size_t cap) {
+    if (!out || !cap) return;
+    NativeAdrenoVm *vm = NativeAdrenoGpuContextVm();
+    const uint64_t addresses[3] = {0x25e36000ull, 0x2befc000ull, 0x2cea6000ull};
+    size_t at = 0;
+    for (unsigned i = 0; i < 3 && at < cap; ++i) {
+        const uint64_t address = addresses[i];
+        const uint64_t handle = vm ? vm->handleAt(address) : 0;
+        uint64_t base = 0;
+        size_t bytes = 0;
+        unsigned permissions = 0;
+        const IOReturn status = (vm && handle) ? vm->describe(handle, &base, &bytes, &permissions) : kIOReturnNotFound;
+        const int inside = vm && handle && address >= base && address - base < bytes;
+        at += snprintf(out + at, cap - at, "%s%llx:h=%llx in=%d base=%llx bytes=%llu perm=%x st=%x",
+                       i ? " | " : "", (unsigned long long)address, (unsigned long long)handle, inside,
+                       (unsigned long long)base, (unsigned long long)bytes, permissions, (unsigned)status);
+    }
+}
 NativeAdrenoSubmit *gSubmit;
 NativeAdrenoTimer *gTimer;
 NativeAdrenoTimeIo gTimerIo{nullptr, naRead};
