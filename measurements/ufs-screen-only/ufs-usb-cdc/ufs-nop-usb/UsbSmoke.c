@@ -96,7 +96,8 @@ extern volatile uint32_t native_adreno_stall_mem[4 + 3 * 17 + 4], native_adreno_
 extern void native_gpu_driver_report(char *, size_t);
 extern void native_gpu_iova_report(char *, size_t);
 extern void native_gpu_ib_report(char *, size_t, char *, size_t);
-extern void native_gpu_ib_at_report(uint32_t, char *, size_t, char *, size_t);
+extern void native_gpu_ib_at_report(uint64_t, uint32_t, char *, size_t, char *, size_t);
+extern void native_gpu_ring_ib_report(char *, size_t);
 
 /* The GPU probe runs before launchd; its rows otherwise reach CDC only at the timed reset. */
 static void elish_gpu_report(unsigned at)
@@ -218,7 +219,7 @@ static void elish_gpu_report(unsigned at)
         (void)qcom_usb_debug_write(pm4, strlen(pm4));
         (void)qcom_usb_debug_write("\n", 1);
         (void)qcom_usb_debug_wait_drained(300);
-        native_gpu_ib_at_report(190, raw, sizeof(raw), pm4, sizeof(pm4));
+        native_gpu_ib_at_report(0x25e36000ull, 190, raw, sizeof(raw), pm4, sizeof(pm4));
         (void)qcom_usb_debug_write("ELISH IB@190: ", 14);
         (void)qcom_usb_debug_write(raw, strlen(raw));
         (void)qcom_usb_debug_write("\n", 1);
@@ -227,13 +228,36 @@ static void elish_gpu_report(unsigned at)
         (void)qcom_usb_debug_write(pm4, strlen(pm4));
         (void)qcom_usb_debug_write("\n", 1);
         (void)qcom_usb_debug_wait_drained(300);
-        native_gpu_ib_at_report(4032, raw, sizeof(raw), pm4, sizeof(pm4));
+        native_gpu_ib_at_report(0x25e36000ull, 4032, raw, sizeof(raw), pm4, sizeof(pm4));
         (void)qcom_usb_debug_write("ELISH IB@4032: ", 15);
         (void)qcom_usb_debug_write(raw, strlen(raw));
         (void)qcom_usb_debug_write("\n", 1);
         (void)qcom_usb_debug_wait_drained(300);
         (void)qcom_usb_debug_write("ELISH PM4@4032: ", 16);
         (void)qcom_usb_debug_write(pm4, strlen(pm4));
+        (void)qcom_usb_debug_write("\n", 1);
+        (void)qcom_usb_debug_wait_drained(300);
+        native_gpu_ib_at_report(0x25e50000ull, 0x3F00, raw, sizeof(raw), pm4, sizeof(pm4));
+        (void)qcom_usb_debug_write("ELISH IB@5000+3F00: ", 21);
+        (void)qcom_usb_debug_write(raw, strlen(raw));
+        (void)qcom_usb_debug_write("\n", 1);
+        (void)qcom_usb_debug_wait_drained(300);
+        (void)qcom_usb_debug_write("ELISH PM4@5000+3F00: ", 22);
+        (void)qcom_usb_debug_write(pm4, strlen(pm4));
+        (void)qcom_usb_debug_write("\n", 1);
+        (void)qcom_usb_debug_wait_drained(300);
+        native_gpu_ib_at_report(0x25e50000ull, 0x3F40, raw, sizeof(raw), pm4, sizeof(pm4));
+        (void)qcom_usb_debug_write("ELISH IB@5000+3F40: ", 21);
+        (void)qcom_usb_debug_write(raw, strlen(raw));
+        (void)qcom_usb_debug_write("\n", 1);
+        (void)qcom_usb_debug_wait_drained(300);
+        (void)qcom_usb_debug_write("ELISH PM4@5000+3F40: ", 22);
+        (void)qcom_usb_debug_write(pm4, strlen(pm4));
+        (void)qcom_usb_debug_write("\n", 1);
+        (void)qcom_usb_debug_wait_drained(300);
+        native_gpu_ring_ib_report(raw, sizeof(raw));
+        (void)qcom_usb_debug_write("ELISH RINGIB: ", 14);
+        (void)qcom_usb_debug_write(raw, strlen(raw));
         (void)qcom_usb_debug_write("\n", 1);
         (void)qcom_usb_debug_wait_drained(300);
     }

@@ -1159,9 +1159,9 @@ extern "C" void native_gpu_driver_report(char *out, size_t cap) {
 extern "C" void native_gpu_iova_report(char *out, size_t cap) {
     if (!out || !cap) return;
     NativeAdrenoVm *vm = NativeAdrenoGpuContextVm();
-    const uint64_t addresses[3] = {0x25e36000ull, 0x2befc000ull, 0x2cea6000ull};
+    const uint64_t addresses[4] = {0x25e36000ull, 0x2befc000ull, 0x2cea6000ull, 0x25e50000ull};
     size_t at = 0;
-    for (unsigned i = 0; i < 3 && at < cap; ++i) {
+    for (unsigned i = 0; i < 4 && at < cap; ++i) {
         const uint64_t address = addresses[i];
         const uint64_t handle = vm ? vm->handleAt(address) : 0;
         uint64_t base = 0;
@@ -1245,16 +1245,26 @@ static void parseIbWords(const uint32_t *words, unsigned count, char *parse, siz
 }
 /* The same dump at another dword offset of the stopped IB: 190 is just after the first
  * 187-dword type-4 block, 4032 is the last 64 dwords of the 16 KiB buffer. */
-extern "C" void native_gpu_ib_at_report(uint32_t offset, char *raw, size_t rawcap, char *parse, size_t parsecap) {
+extern "C" void native_gpu_ib_at_report(uint64_t address, uint32_t offset, char *raw, size_t rawcap, char *parse, size_t parsecap) {
     if (!raw || !rawcap || !parse || !parsecap) return;
     NativeAdrenoVm *vm = NativeAdrenoGpuContextVm();
     uint32_t words[64] = {};
-    const uint64_t address = 0x25e36000ull + 4ull * offset;
-    const IOReturn status = vm ? vm->peekWords(address, words, 64) : kIOReturnNotReady;
-    size_t at = snprintf(raw, rawcap, "off=%u addr=%llx st=%x", offset, (unsigned long long)address, (unsigned)status);
+    const uint64_t at_address = address + 4ull * offset;
+    const IOReturn status = vm ? vm->peekWords(at_address, words, 64) : kIOReturnNotReady;
+    size_t at = snprintf(raw, rawcap, "base=%llx off=%u addr=%llx st=%x", (unsigned long long)address, offset, (unsigned long long)at_address, (unsigned)status);
     for (unsigned i = 0; i < 64 && at < rawcap; ++i)
         at += snprintf(raw + at, rawcap - at, " %08x", words[i]);
     parseIbWords(words, 64, parse, parsecap);
+}
+/* The ring packet before the CP's RPTR: the IB the CP is on and its submitted size. */
+extern "C" void native_gpu_ring_ib_report(char *out, size_t cap) {
+    if (!out || !cap) return;
+    uint32_t rptr = gpuRead(0x806), dwords = 0;
+    uint64_t iova = 0;
+    if (!gRing || gRing->ibBefore(rptr, &iova, &dwords))
+        snprintf(out, cap, "rptr=%x no-ring-packet", rptr);
+    else
+        snprintf(out, cap, "rptr=%x iova=%llx size=%u", rptr, (unsigned long long)iova, dwords);
 }
 NativeAdrenoSubmit *gSubmit;
 NativeAdrenoTimer *gTimer;
