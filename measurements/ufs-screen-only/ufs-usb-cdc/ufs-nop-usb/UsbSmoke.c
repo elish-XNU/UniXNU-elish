@@ -92,6 +92,7 @@ extern char native_adreno_metal_rows[48][96];
  * stall snapshot (fault words, three 17-word IB windows, mapping handles). */
 extern volatile uint32_t native_adreno_ib_log[4][4 + 28], native_adreno_ib_log_count;
 extern volatile uint32_t native_adreno_ib_used[4];
+extern volatile uint32_t native_adreno_tu_log[4][4], native_adreno_tu_count;
 extern volatile uint32_t native_adreno_stall_mem[4 + 3 * 17 + 4], native_adreno_stall[32];
 extern void native_gpu_driver_report(char *, size_t);
 extern void native_gpu_iova_report(char *, size_t);
@@ -169,7 +170,7 @@ static void elish_gpu_report(unsigned at)
         for (unsigned back = 0; back < 2 && back < native_adreno_ib_log_count; ++back) {
             const volatile uint32_t *r = native_adreno_ib_log[(newest - back) & 3];
             char line[256];
-            int n = snprintf(line, sizeof(line), "ELISH IB %u: fence=%u base=%08x%08x size=%u ib-used=%u/%u head=",
+            int n = snprintf(line, sizeof(line), "ELISH IB %u: fence=%u base=%08x%08x size=%u ib-valid=%u ib-req=%u head=",
                              back, r[0], r[2], r[1], r[3], native_adreno_ib_used[0], native_adreno_ib_used[1]);
             for (unsigned k = 4; k < 12 && n > 0 && (size_t)n < sizeof(line) - 9; ++k)
                 n += snprintf(line + n, sizeof(line) - (size_t)n, "%08x", r[k]);
@@ -179,6 +180,15 @@ static void elish_gpu_report(unsigned at)
                 (void)qcom_usb_debug_write(line, (size_t)n);
                 (void)qcom_usb_debug_wait_drained(300);
             }
+        }
+    }
+    for (unsigned i = 0; i < native_adreno_tu_count && i < 4; ++i) {
+        char line[160];
+        int n = snprintf(line, sizeof(line), "ELISH TU %u: offset=%u size=%u valid=%u\n", i,
+                         native_adreno_tu_log[i][0], native_adreno_tu_log[i][1], native_adreno_tu_log[i][2]);
+        if (n > 0 && (size_t)n < sizeof(line)) {
+            (void)qcom_usb_debug_write(line, (size_t)n);
+            (void)qcom_usb_debug_wait_drained(300);
         }
     }
     {
