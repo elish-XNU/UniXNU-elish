@@ -186,3 +186,9 @@ Reading rules:
 - Result: no `70550003` left in the log (amble gone) and the HANG is unchanged (`st00c20405 ... ib1 2ace2000+15b0`, later `st00800005 ... ib1 25e3c000+0`, sqe pc 0xcaa op 0, fence not advancing, gpu-done=0). The amble is eliminated as a cause.
 - A2D dest and source permissions are both 3 (read|write) and in bounds (boot-cb-perm: `dst=21c38000 h=e in=1 perm=3 ... | 23e3c000 h=12 in=1 perm=3`).
 - What remains: ring drained (rptr==wptr), IB fully fetched (BUFSZ 0), CP_BUSY=1 with every engine idle, SQE spinning, and an SMMU context-bank-0 fault with a garbage FAR `0xe671be63b4a3` (`fsr 400 syn 3001d`), which fits one memory transaction that never completes. Next: attribute that fault (SMMU SID/FSYNR and whether the FAR appears in any descriptor/IB), not the command stream.
+
+## 2026-12-10 the "SMMU fault" is a misread (boot-cb-smmu)
+
+- Full GPU-SMMU dump added (`ELISH SMMU`, global page + cb0 at 0x8000). Global: sCR0=0x00270406, sGFSR=0, GFSYNR0..2=0 -> no stream/SID fault at all. cb0: SCTLR=0x167, TTBR0=0x00020001_6ca51000, TCR=0x80802020, 0x58=0x00000400, FAR 0x60/0x64 = 0xbe63b4a3/0x0000e671, FSYNR0=0x0003005d, FSYNR1=0xfd.
+- `0x400` is not in the kit's fault mask (`FSR_FAULT=0xc00001fe`, ArmSmmu4KProgram.c:3), and writing 0xffffffff to cb+0x58 (the same W1C the kit does at ProgramDisabledContext) leaves it 0x400, with FAR/FSYNR byte-identical, at both 30 s and 120 s. So it is a static config/read-only bit and the FAR/FSYNR are stale power-on register contents, not a fault. The earlier `FAULTS cb0 fsr 400 ...` readings were misleading.
+- SMMU is ruled out. Back to the CP: ring drained, IB fully fetched, all engines idle, CP_BUSY with SQE at pc 0xcaa, stuck after the IB's final CP_WAIT_MEM_WRITES. Next A/B: split a submission's several buffers into single-buffer submissions (or submit only buffer 0) to test the IB1/IB2 chain path.

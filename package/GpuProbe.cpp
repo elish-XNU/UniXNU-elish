@@ -1261,6 +1261,21 @@ extern "C" void native_gpu_hang_ib(uint64_t *base, uint32_t *remaining) {
     if (base) *base = gpuRead(0x928) | uint64_t(gpuRead(0x929)) << 32;
     if (remaining) *remaining = gpuRead(0x92a);
 }
+/* The GPU SMMU's global page and context bank 0, dword by dword, to decode a fault offline. */
+extern "C" void native_gpu_smmu_dump(char *out, size_t cap) {
+    if (!out || !cap) return;
+    const uint32_t cb = smmuBank0();
+    size_t at = snprintf(out, cap, "g");
+    for (uint32_t o = 0; o <= 0x60 && at < cap; o += 4)
+        at += snprintf(out + at, cap - at, " %02x=%08x", o, smmuRead(o));
+    at += snprintf(out + at, cap - at, " | cb");
+    for (uint32_t o = 0; o <= 0x70 && at < cap; o += 4)
+        at += snprintf(out + at, cap - at, " %02x=%08x", o, smmuRead(cb + o));
+}
+/* Clear context bank 0's fault status: a fault that comes back is one the GPU is still making. */
+extern "C" void native_gpu_smmu_fault_ack(void) {
+    smmuWrite(smmuBank0() + 0x58, 0xffffffffu);
+}
 /* One address: its BO, rights and first eight dwords (the amble record the client stream names). */
 extern "C" void native_gpu_addr_report(uint64_t address, char *out, size_t cap) {
     if (!out || !cap) return;

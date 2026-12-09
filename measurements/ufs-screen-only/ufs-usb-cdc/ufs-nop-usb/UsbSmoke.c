@@ -98,6 +98,9 @@ extern volatile uint32_t native_adreno_ib_owner[64][4], native_adreno_ib_owner_c
 extern void native_gpu_hang_ib(uint64_t *, uint32_t *);
 extern void native_gpu_a2d_scan(uint64_t, uint32_t, char *, size_t);
 extern void native_gpu_ib_writes(uint64_t, uint32_t, char *, size_t);
+extern void native_gpu_addr_report(uint64_t, char *, size_t);
+extern void native_gpu_smmu_dump(char *, size_t);
+extern void native_gpu_smmu_fault_ack(void);
 extern volatile uint32_t native_adreno_cpib_log[4][8][10], native_adreno_cpib_count[4];
 extern volatile uint32_t native_adreno_stall_mem[4 + 3 * 17 + 4], native_adreno_stall[32];
 extern void native_gpu_driver_report(char *, size_t);
@@ -121,6 +124,17 @@ static void elish_gpu_report(unsigned at)
     if (length > 0 && (size_t)length < sizeof(text)) {
         (void)qcom_usb_debug_write(text, (size_t)length);
         (void)qcom_usb_debug_wait_drained(300);
+    }
+    {
+        static unsigned dumps;
+        char dump[1400];
+        native_gpu_smmu_dump(dump, sizeof(dump));
+        length = snprintf(text, sizeof(text), "ELISH SMMU: %s\n", dump);
+        if (length > 0 && (size_t)length < sizeof(text)) {
+            (void)qcom_usb_debug_write(text, (size_t)length);
+            (void)qcom_usb_debug_wait_drained(300);
+        }
+        if (dumps++ == 0) native_gpu_smmu_fault_ack();
     }
     if (native_gpu_rows[23][0]) {
         length = snprintf(text, sizeof(text), "ELISH GPUP: %s\n", native_gpu_rows[23]);
@@ -286,6 +300,11 @@ static void elish_gpu_report(unsigned at)
                 char scan[1024];
                 native_gpu_ib_writes(hb, stop, scan, sizeof(scan));
                 (void)qcom_usb_debug_write("ELISH HIWT: ", 12);
+                (void)qcom_usb_debug_write(scan, strlen(scan));
+                (void)qcom_usb_debug_write("\n", 1);
+                (void)qcom_usb_debug_wait_drained(300);
+                native_gpu_addr_report(0x2002b000ull, scan, sizeof(scan));
+                (void)qcom_usb_debug_write("ELISH AMB: ", 11);
                 (void)qcom_usb_debug_write(scan, strlen(scan));
                 (void)qcom_usb_debug_write("\n", 1);
                 (void)qcom_usb_debug_wait_drained(300);
