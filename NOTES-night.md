@@ -263,3 +263,10 @@ Reading rules:
 - Extracted every `gw`/`gw64` register write from `package/GpuProbe.cpp` (ours) and `.cache/ref/UniXNU-gts7xlwifi/package/GpuProbe.cpp`: 41 registers, same set and same values (CP_MISC_CFG/CP_SQE_CNTL/CP_MEMPOOL/CP_ME_CNTL/ROQ/MEQ/RB/GRAS/SP included). gts's only extra write is `RBBM_SW_RESET_CMD (0x0043)=1 -> 0` in its reset/recover path, not hw_init. Nothing to add.
 - Coherence A/B: image without `gpu-io-coherent=1`. Result: `gpu=0/0`, `cpu=5/0`, retired 5/5 — metal2vulkan refuses the device without `NativeAdrenoParamsOwnedCoherent` ("no bundled Vulkan device meets the runtime contract"), so the flag cannot simply be dropped.
 - So the flag stays. The remaining coherence question is whether the kernel really maintains the client's HOST_CACHED BOs for the GPU (the driver comment records int-147: cacheable BOs made the first Turnip IB read as zeros to the GPU). Next experiment should keep OwnedCoherent and force per-submission clean/invalidate of every client BO, or map the client BOs write-combined for the GPU as the comment describes.
+
+## 2026-12-10 forced clean/invalidate of every BO at submit: no change (boot-cb-clean)
+
+- Added `elish-clean-all=1`: `NativeAdrenoVm::publishMapped` ignores the `coherentMapping`/`importedUntouched` skip and calls `publishForDevice` on every mapping, with counters (`native_adreno_clean_stats[0]=BOs, [1]=MiB, [2]=us`).
+- Measured: the client's submissions clean **52 BOs / 205 MiB / ~8054 us (8 ms)** each; the first small submission 7 BOs / 0 MiB / 10 us. The cost is large but finite.
+- Result: no change — `HANG st00800005 0/0/0 rbf/bf | ib1 25e3c000+0`, `accepted=3 retired=1`, `gpu-done=0`, screenshots unchanged (35857 B, 1600x2560). CPU-visible/GPU-visible staleness is therefore not the cause.
+- Coherence is ruled out. Remaining: the CP's engine launch itself (or a hardware/firmware interaction we cannot see from the command stream).

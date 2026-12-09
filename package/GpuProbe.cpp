@@ -1434,7 +1434,7 @@ void publishRow(const char *what) {
 }
 
 /* Experiments only: [0] submit only the first buffer, [1] dwords cut from every submitted buffer's end. */
-extern "C" {extern uint32_t native_adreno_ib_one;extern uint32_t native_adreno_ib_drop_tail;extern uint32_t native_adreno_ib_cut_pct;}
+extern "C" {extern uint32_t native_adreno_ib_one;extern uint32_t native_adreno_ib_drop_tail;extern uint32_t native_adreno_ib_cut_pct;extern uint32_t native_adreno_clean_all;}
 /* The SMMU stream/context registers as the driver's own mapping shows them, captured before the first GPU frame and after it. */
 extern "C" {volatile uint32_t native_gpu_smmu_pre[16]; volatile uint32_t native_gpu_smmu_post[16];}
 static void captureSmmu(volatile uint32_t *out) {
@@ -1457,6 +1457,9 @@ bool publish() {
         PE_parse_boot_argn("elish-ib-one", &one, sizeof one);
         PE_parse_boot_argn("elish-ib-drop-tail", &drop, sizeof drop);
         PE_parse_boot_argn("elish-ib-cut-pct", &cut, sizeof cut);
+        unsigned cleanAll = 0;
+        PE_parse_boot_argn("elish-clean-all", &cleanAll, sizeof cleanAll);
+        native_adreno_clean_all = cleanAll;
         native_adreno_ib_one = one;
         native_adreno_ib_drop_tail = drop;
         native_adreno_ib_cut_pct = cut;

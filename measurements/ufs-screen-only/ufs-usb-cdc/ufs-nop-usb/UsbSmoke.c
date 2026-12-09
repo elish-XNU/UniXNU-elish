@@ -102,6 +102,7 @@ extern void native_gpu_addr_report(uint64_t, char *, size_t);
 extern void native_gpu_smmu_dump(char *, size_t);
 extern uint32_t native_adreno_ib_one, native_adreno_ib_drop_tail, native_adreno_ib_cut_pct;
 extern volatile uint32_t native_gpu_smmu_pre[16], native_gpu_smmu_post[16];
+extern volatile uint32_t native_adreno_clean_stats[4];
 extern void native_gpu_smmu_fault_ack(void);
 extern volatile uint32_t native_adreno_cpib_log[4][8][10], native_adreno_cpib_count[4];
 extern volatile uint32_t native_adreno_stall_mem[4 + 3 * 17 + 4], native_adreno_stall[32];
@@ -214,6 +215,16 @@ static void elish_gpu_report(unsigned at)
                              back, r[0], r[2], r[1], r[3], native_adreno_ib_used[0], native_adreno_ib_used[1],
                              native_adreno_ib_one, native_adreno_ib_drop_tail, native_adreno_ib_cut_pct,
                              native_adreno_ib_stop[0], native_adreno_ib_stop[1], native_adreno_ib_stop[2]);
+            {
+                char more[96];
+                const int m = snprintf(more, sizeof more, "pub=%u bos %u MiB %u us\n",
+                                       native_adreno_clean_stats[0], native_adreno_clean_stats[1], native_adreno_clean_stats[2]);
+                if (n > 0 && (size_t)n < sizeof(line) - 1) { line[n - 1] = '\n'; line[n] = 0; }
+                if (m > 0 && (size_t)m < sizeof more) {
+                    (void)qcom_usb_debug_write(more, (size_t)m);
+                    (void)qcom_usb_debug_wait_drained(300);
+                }
+            }
             for (unsigned k = 4; k < 12 && n > 0 && (size_t)n < sizeof(line) - 9; ++k)
                 n += snprintf(line + n, sizeof(line) - (size_t)n, "%08x", r[k]);
             if (n > 0 && (size_t)n < sizeof(line) - 1) {
