@@ -110,6 +110,14 @@ export UNIXNU_TOOLCHAIN="$host/unixnu-linux" PYTHONDONTWRITEBYTECODE=1
 if [[ ${ELISH_PAYLOAD_ONLY:-0} != 1 ]]; then
 # /tmp is wiped on reboot; the shim directory lives with the build so the sandbox is reproducible.
 sandbox=(bwrap --dev-bind / / --overlay-src /usr/bin --overlay-src "$out/.cache/bwrap-shims" --ro-overlay /usr/bin)
+# A first build has no compile records. Run the kernel once so the archive builders and
+# UsbSmoke get them, then rebuild with the patched configuration below. The bootstrap is
+# allowed to stop at the link; only the compile records are required of it.
+if [[ ! -f "$record" ]]; then
+    ( cd "$root/UniXNU" && ADRENO650_PACKAGE="$p/out/elish/tree/kits/elish" \
+        "${sandbox[@]}" -- ./unixnu build kernel -D "$device" --out "$p/out" --kernelcache "$kc" ) || true
+    [[ -f "$record" ]] || { echo 'bootstrap build did not produce compile records' >&2; exit 1; }
+fi
 "${sandbox[@]}" -- python3 "$module/scripts/build.py" --compile-record "$record" --soc soc/Sm8250.h \
     --output "$out/.cache/qud" --replace
 "${sandbox[@]}" -- python3 - "$module" "$record" "$out" > "$out/build-smoke.log" 2>&1 <<'PY' || { grep -m 5 'error:' "$out/build-smoke.log"; exit 1; }
