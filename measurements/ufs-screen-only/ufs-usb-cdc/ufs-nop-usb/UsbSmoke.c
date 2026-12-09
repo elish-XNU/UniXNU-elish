@@ -91,6 +91,7 @@ extern char native_adreno_metal_rows[48][96];
 /* The driver's last four submitted IBs (fence, iova low/high, bytes, first 28 words) and the
  * stall snapshot (fault words, three 17-word IB windows, mapping handles). */
 extern volatile uint32_t native_adreno_ib_log[4][4 + 28], native_adreno_ib_log_count;
+extern volatile uint32_t native_adreno_ib_used[4];
 extern volatile uint32_t native_adreno_stall_mem[4 + 3 * 17 + 4], native_adreno_stall[32];
 extern void native_gpu_driver_report(char *, size_t);
 extern void native_gpu_iova_report(char *, size_t);
@@ -167,8 +168,8 @@ static void elish_gpu_report(unsigned at)
         for (unsigned back = 0; back < 2 && back < native_adreno_ib_log_count; ++back) {
             const volatile uint32_t *r = native_adreno_ib_log[(newest - back) & 3];
             char line[256];
-            int n = snprintf(line, sizeof(line), "ELISH IB %u: fence=%u base=%08x%08x size=%u head=",
-                             back, r[0], r[2], r[1], r[3]);
+            int n = snprintf(line, sizeof(line), "ELISH IB %u: fence=%u base=%08x%08x size=%u ib-used=%u/%u head=",
+                             back, r[0], r[2], r[1], r[3], native_adreno_ib_used[0], native_adreno_ib_used[1]);
             for (unsigned k = 4; k < 12 && n > 0 && (size_t)n < sizeof(line) - 9; ++k)
                 n += snprintf(line + n, sizeof(line) - (size_t)n, "%08x", r[k]);
             if (n > 0 && (size_t)n < sizeof(line) - 1) {
