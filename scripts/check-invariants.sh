@@ -33,8 +33,11 @@ fi
 for m in UniXNU UniXNU/drivers/GopFramebuffer UniXNU/drivers/AdrenoMetal; do
   [ -e "$m/.git" ] || continue
   sha=$(git -C "$m" rev-parse HEAD 2>/dev/null) || continue
-  if ! git -C "$m" branch -r --contains "$sha" 2>/dev/null | grep -q .; then
-    bad "$m HEAD $sha is not on any remote-tracking branch"
+  url=$(git -C "$m" config --get remote.origin.url 2>/dev/null || true)
+  if [ -z "$url" ]; then
+    bad "$m HEAD $sha has no origin remote"
+  elif ! git -C "$m" ls-remote --heads "$url" 2>/dev/null | grep -q "^$sha"; then
+    bad "$m HEAD $sha is not on any remote branch of $url"
   fi
 done
 
