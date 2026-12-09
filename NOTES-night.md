@@ -42,3 +42,110 @@ Reading rules:
 - Source-only proofs; no old images.
 - Commit before switching tasks; `scripts/check-invariants.sh` before push.
 - Device work must not need a human; QQ only when it does.
+
+## 2026-12-10 latest (counter + IB dump done; don't repeat)
+
+- Counter probe landed and booted (`build-cb3`, instrumented Apple-clang bundle): `ELISH CB: dispatch=1 end=4..6 submit=5..7 cbs=9..10`. Dispatch is translated and enters submission; the old "dispatch=0" question is closed.
+- Actual client window: `fft-adreno650` single VM, `kDeviceInfo.va_start=0x20000000`, `va_size=0x60000000`, end `0x80000000`; `GpuClientVaStart=0x100000000` is an unused header enum in this path.
+- CP stopped on `ib1=0x25e36000+0`, handle 0x13/0x14, 16 KiB mapped BO (slot 0/backboardd), fence 7, outside the last-4 IB log (fences 10/11 at 0x2beea000/0x2cea0000).
+- First 64 dwords of 0x25e36000: `70460001 00000031 40bb0801 ...`; PM4: `CP_EVENT_WRITE(0x46) cnt=1` then `type-4 reg=0x801 cnt=187`. No `CP_WAIT_FOR_IDLE/CP_WAIT_MEM_WRITES/CP_WAIT_REG_MEM/CP_SEM_WAIT/CP_DRAW` in the first 64; the hang is after the 187-dword block (`SQE op=0`).
+- Ring/doorbell is not the fault: `CP ok ... ring 0 init 0 ... marker a6500c0d` are success codes; live `HANG r?/??` has RPTR=WPTR (e.g. `rbb/bb`).
+- Next step: dump the IB at 0x25e36000 from dword 190 onward / around the CP's reached dword, and identify the op=0 packet; do not rebuild the counter probe or the ring prints again.
+
+## 2026-12-10 fix attempt 1 (failed, reverted)
+
+- Kernel PM4 scan clamped to the **submitted** length: fence 11's first type-4 packet declares 190 dwords but the entry says 173, so the scan kept only 2 dwords (`ib-used=2/173`); `HANG st00c01005 ... op=70460004`, `gpu-done=0`. Reverted.
+- Next single variable: scan the whole 16 KiB mapping, skip zero padding, use the **last valid packet end** as `used`; this expands short entries (173 → 190) and trims the zero tail (16384 → last packet), then rebuild/boot/120 s.
+
+## 2026-12-10 root cause: fft client window aliases the probe IB/tgt
+
+- fft probe maps its IB at `0x20004000` and target at `0x20005000` (`package/GpuProbe.cpp:1222`). The fft board publishes `kDeviceInfo.va_start=0x20000000` (`package/GpuProbe.cpp:1147`) and `kClientWindows[0]={0x20000000,0x40000000}` (`.cache/ref/fft-adreno650/NativeAdrenoPublish.cpp:117-118`), so the first client BO lands on the probe's IB/tgt. The hung IB at `0x25e36000` contains `CP_EVENT_WRITE` to `0x20004000` (`IB@190` raw), the alias.
+- gts `GpuClientVaStart=0x20000000` is safe because its kernel buffers are below 0x20000000; fft's header says `GpuClientVaStart=0x100000000`. Minimal 32-bit-safe fix: start the fft client window at `0x20006000` (or 0x100000000 with a 64-bit table), update `kDeviceInfo.va_start/va_size` and all `kClientWindows` starts.
+- The PM4 last-packet clamp/expand fixed entry sizes (`ib-used=190/173`, fence 11 size 760) but the alias keeps fence 7 hung (`HANG op=70460004`, `gpu-done=0`).
+
+## 2026-12-10 window fix 0x20006000 (partial)
+
+- `package/GpuProbe.cpp:1147` kDeviceInfo: `va_start=0x20006000`, `va_size=0x5FFFA000`; `.cache/ref/fft-adreno650/NativeAdrenoPublish.cpp:119` `kClientWindows[0]={0x20006000,0x3FFFA000}`, other slots unchanged.
+- Probe IB/tgt 0x20004000/0x20005000 no longer alias the client window. HANG still: `st00800005 rc4/c4 | ib1 25e50000+31 op=0`; the CP now stops inside a client IB with 0x31 dwords remaining; `sub 8/3`, `gpu-done=0`.
+- Next: re-apply the last-valid-packet size expand/trim now that the window is clear, and dump 0x25e50000 around the remaining 0x31 dwords; window change alone is not enough.
+
+## 2026-12-10 0x25e50000 dump (window fix retained)
+
+- `0x25e50000` maps a 16 KiB read-only BO (`ELISH IOVA ... 25e50000:h=16 base=25e50000 bytes=16384 perm=1`); last 128 dwords at `0x3F00`/`0x3F40` are all zero. Effective command end is before `0x3F00`; the submitted entry still includes the zero tail.
+- Last-4 IB log at 120 s: fences 11/10 sizes 692/964 B (173/241 dword); the hung entry's size is no longer in the 4-slot ring. `ELISH RINGIB rptr=b7 no-ring-packet` (the ring packet before RPTR not parseable).
+- HANG persists at `ib1 24e3c000+0 op=0`; `sub 7/2`, `gpu-done=0`.
+- Fix belongs in Turnip `tu_knl_darwin.cc` `darwin_submit_add_entries` (clamp `entries[i].size` to the last valid PM4 packet over `entries[i].bo->map`). The image uses a prebuilt `libvulkan_freedreno.dylib`; no Turnip/Mesa rebuild chain is present here, so this fix cannot be built/booted in this environment. Kernel-side clamp is not the requested fix.
+
+## 2026-12-10 Turnip TU ENTRY debug (build-cb-tu1)
+
+- Mac Mesa `85fda3b36405` + local `tu_knl_darwin.cc` `TU ENTRY` os_log (`darwin_submit_add_entries`, valid scan, no clamp). Turnip dylib built on Mac, plugin bundle `6a9ba9d8`, turnip `f57d5d1a`, owner trust `9b288265`; image `build-cb-tu1` SHA-256 `7596c307…`.
+- `TU ENTRY` did not reach the USB log: `ELISH ULOG` reports `# no store: OSLogStore missing`, so the os_log export channel is dead. Kernel proxy shows fence 10 `size=16384 ib-used=4096/4096`, fence 9 `size=692`.
+- HANG still `ib1 25e3c000+0 op=0`, `sub 6/2`, `gpu-done=0`.
+- Next: print each submitted entry's `offset/size/valid` from `NativeAdrenoSubmit` into `ELISH IB`/`ELISH TU` (kernel observation channel; the data is the same Turnip entry), keep the Turnip debug source; or repair OSLogStore export.
+
+## 2026-12-10 forward-valid clamp (build-cb-fwd1)
+
+- Kernel-side forward PM4 scan (type-4 count, type-7 count+1, zero padding skipped) now clamps each entry: `ELISH TU 0: offset=0 size=220 valid=216`; `ELISH IB 0: size=864 ib-valid=216 ib-req=220`. `ib-valid < ib-req` holds.
+- HANG still `st00c01005 ... ib1 25e3c000+0 op=0`, `sub 8/2`, `gpu-done=0`. `0x25e3c000` is the end of the `0x24e3c000` 16 MiB mapping, not the clamped entry; the next target is the `CP_INDIRECT_BUFFER`/bad target that points there, not the first-buffer length.
+
+## 2026-12-10 CPIB scan (build-cb-cpib2)
+
+- `ELISH CPIB` empty: no type-7 `CP_INDIRECT_BUFFER(0x3f)` in either submitted buffer. `TU 0 size=173 valid=2` (first CP_EVENT_WRITE, then type-4 count 187 > 173), `TU 1 size=241 valid=237`.
+- `0x25e3c000` is not a CPIB base; it is the end of the `0x24e3c000` 16 MiB mapping. The HANG `ib1 25e3c000+0 op=70460004` is a `CP_EVENT_WRITE(0x46)` target, not an indirect buffer.
+- First buffer clamped to 8 B (2 dword), second 760 B; `sub 8/2`, `gpu-done=0`.
+- Next: scan `CP_MEM_WRITE(0x3d)` and `CP_EVENT_WRITE(0x46)` targets (and the type-4 block continuation), not CPIB.
+
+## 2026-12-10 old Turnip control ac02db9c (build-cb-oldtu)
+
+- Swapped only the Turnip dylib to `ac02db9c` (bundle `959e9662`, trust `6389c055`), kept window fix, `gpu-io-coherent=1`, Apple plugin. Old Turnip loaded (`ELISH GPU DIAG res=e00002e2`, CB line present).
+- `ELISH TU 0: size=173 valid=2 firstpkt=2`; `TU 1 size=241 valid=237 firstpkt=2`; `IB 0 size=8`, `IB 1 size=964`. Same `size=173` / type-4 declaration 187 as the new pin: the type-4 packet is split mid-payload (entry 173 dwords, block needs 190).
+- HANG unchanged `ib1 25e3c000+0 op=70460004`, `sub 7/2`, `gpu-done=0`. So this is a platform `tu_knl_darwin`/`tu_cs` entry-packaging issue common to both Turnips, not the new Mesa pin.
+- Next: fix the CS packaging (reserve the full packet / do not cut a type-4 block across BOs) in the Turnip platform layer; no Mesa-pin bisect needed.
+
+## 2026-12-10 tu_cs slack + EXTERNAL guard (build-cb-tucs)
+
+- `turnip-darwin-submit-cuts.patch` already applied; `turnip-darwin-bo-retire-safe.patch` extracted from gts `6c8b8ffb4e` but `patch --fuzz=3` failed 2/10 hunks on the current Mac tree (needs manual rebase). Recorded, not applied.
+- `tu_cs_begin_sub_stream_aligned` now reserves `count*size + 64` (slack) for the sub-stream; `tu_cs_reserve_space` EXTERNAL prints `TU CS OVERFLOW need/have` and returns failure; `tu_cs_end_sub_stream` entry size is the actual `cur-start`. File `tu_cs.cc:331/437/411`.
+- New Turnip `cf32a76b`, plugin `4d91df7e`, trust `faca47c6`; image `build-cb-tucs` sha `4a51100e…`.
+- Entries: `TU 0 size=4096 valid=382 firstpkt=2`, `TU 1 size=5754 valid=2364 firstpkt=133`, `TU 2 size=241 valid=190 firstpkt=2`; `size >= firstpkt` now holds.
+- HANG still `ib1 25e41000+0 op=70460004`, `sub 8/2`, `gpu-done=0`; next scan the CP_EVENT_WRITE target / valid=382, and manually rebase bo-retire-safe.
+
+## 2026-12-10 IBV at the forward-valid end (build-cb-ibv)
+
+- `TU 0 size=220 valid=216`; `IBV off=212`: `0, 0, 70460001 00000031 (CP_EVENT_WRITE), 40bb0801 (type-4 reg 0x801 cnt 187) at 216, 0007fe00 70928000 70268000`, then zeros. The entry ends at 220, so the second 187-dword type-4 block is cut again; the 64-dword slack is not enough for two blocks.
+- HANG `ib1 25e41000+0 op=70460004`; `0x25e41000` is the end of the `0x24e41000` 16 MiB mapping (`bytes=16777216`, perm=3), i.e. base+size, outside the BO.
+- `turnip-darwin-bo-retire-safe.patch`: still not applied (2/10 hunks fail; needs manual rebase at struct/scope). `submit-cuts` present.
+- `sub 8/2`, `gpu-done=0`. Next: size the sub-stream for the actual multi-block state (not a fixed 64 slack), and rebase the two bo-retire hunks.
+
+## 2026-12-10 tu_cs chain not yet implemented (slack removed)
+
+- Fixed 64-dword slack is wrong and has been removed from the Mac `tu_cs.cc` (back to `count*size`); the EXTERNAL `TU CS OVERFLOW need/have` guard stays.
+- True chaining needs a multi-entry sub-stream: `tu_cs_end_sub_stream` returns one `tu_cs_entry` and `tu_draw_state` carries one iova/size, so a new block cannot be chained without changing `tu_draw_state`/the draw-state emit path. Not implemented; no build of a chain version.
+- Current evidence still `TU 0 size=220 valid=216`, second type-4 at 216 cut; HANG `ib1 25e41000+0 op=70460004`, `sub 8/2`, `gpu-done=0`.
+- bo-retire-safe still needs the two manual hunks (struct/scope).
+
+## 2026-12-10 whole-BO reserve (build-cb-whole)
+
+- `tu_cs_begin_sub_stream_aligned` now reserves `MAX2(4096, count*size)` dwords (16 KiB BO) instead of the fixed 64 slack; `tu_cs_end_sub_stream` still records actual `cur-start`. No `TU CS OVERFLOW` in the USB log.
+- `TU 0 size=220 valid=190 firstpkt=2`; `IBV` at 186: `CP_EVENT_WRITE`s, `CP_MEM_WRITE` target `0x25e5d0f0` (outside the `25e45000` 64 KiB mapping), then at 216 `40bb0801` type-4 reg 0x801 count 187 with only 3 payload dwords (`0007fe00 70928000 70268000`) before zeros. The block is incomplete in the emitted CS (header says 187, only 3 written), not cut by sub-stream capacity.
+- HANG `ib1 25e59000+0 op=70460004`, `sub 8/2`, `gpu-done=0`. Targets at BO end/beyond; next: fix the state builder's type-4 count/payload and the base+size target, not the sub-stream reserve. bo-retire-safe still needs manual rebase.
+
+## 2026-12-10 clean gts Turnip pin+patches (build-cb-gts)
+
+- gts Mesa pin is `85fda3b36405bcaea8bffc64aa4f2651dc90770d` — the same as ours; gts only adds `turnip-darwin-bo-retire-safe.patch` (gts `6c8b8ffb4e`) to the recorded `UniXNU/patches/mesa` set. Built clean: `tu_cs.cc` reverted to HEAD, TU ENTRY debug removed, bo-retire applied (9/10 hunks + one manual `darwin_bo_finish` hunk). Turnip `ac92b3aa`, plugin `1e991188`, trust `cf4a19e1`, image `66dfd0a2…`.
+- `TU 0 size=4096 valid=382 firstpkt=2`; `IBV` at 378: `23fa86c0` (type-2/invalid) and `t4 reg=0x502 cnt=2180`; HANG `ib1 25e3c000+0 op=70460004`, `sub 6/2`, `gpu-done=0`.
+- The clean gts Turnip reproduces the same HANG, so this is not a Mesa-pin/patch regression; the command stream/state (later type-4 `reg=0x502 cnt=2180` and CP_EVENT_WRITE target) triggers it. Next: inspect the app/state block at that point, not Turnip.
+
+## 2026-12-10 valid=382 word (gts clean evidence)
+
+- `IBV` at 378: `23fa86c0 00000000 00004a00 48840502 | 000a0000 ...`. The first invalid is the type-0 word `000a0000` at offset 382, not a type-4 header; `48840502` at 381 is a payload word (the PM4V parse from 378 is unaligned), so the earlier `t4 reg=0x502 cnt=2180` reading was a misparse.
+- CP `op=0` is that type-0 at 382; the entry has bytes to 4096 but the command stream's packet boundary at 382 is followed by type 0. Next: find the app/state builder that emits `000a0000` at that boundary; not Turnip.
+
+## 2026-12-10 copy instrumentation + kernel type-4 IB parse fix (boot-cb-cpy, boot-cb-t4, boot-cb-why, boot-cb-tr)
+
+- `copyFromBuffer:` counters (bridge `noteCopy` + plugin row 46) stayed n=0 over 120 s, and row 46 never appeared: **no buffer→buffer copy of any size** in the GPU client. The `000a0000` is not a copy size; the earlier hypothesis is dead.
+- Real defect found in `ibValidDwords` (NativeAdrenoSubmit.cpp): a type-4 header's count was read from bits 29:16 instead of bits 6:0, so `40bb0801` (register 0xbb08, one value) counted as 187 dwords and the scan stopped. `used = valid ? valid : requested` then *clamped the submitted IB to the cut point*, so the CP executed a truncated stream (2 of 173 dwords on one boot).
+- Fixed (driver repo commits 5df39c9, a837839, 25f8445): type-4 count = `header & 0x7f` in all three walkers, plus per-entry stop/header and the last four packets in `native_adreno_ib_stop[]`, printed by the probe as `stop=`/`trace=`.
+- After the fix: `TU 0 size=241 valid=241 firstpkt=2 trace=235:70460001,237:40bb0801,239:70928000,240:70268000`, `IB 0 size=964 ib-valid=241 ib-req=241`; `IB 1` 241/241 as well. Previously 138/173, 129/220, 2/173.
+- HANG moved: no longer `op=70460004` inside a packet; now `st00800005 ... ib1 28da2000+2a0 ib2 0+0 ... HANG sqe pcaa op00000000` — the CP is idle at +0x2a0 of an IB (not one of the logged entries; CPIB targets this boot are 20022380/2aefa000/2af00000, all `bad=0`). fences still incomplete (`accepted=5 retired=4`), `gpu-done=0`.
+- Next: identify the IB at 0x28da2000 and why the CP stops at +0x2a0 with op 0 (chain/indirect target or ring), and whether the entry size Turnip reports can exceed the packets it wrote (the 220-dword entry once scanned only to 161).

@@ -92,7 +92,8 @@ extern char native_adreno_metal_rows[48][96];
  * stall snapshot (fault words, three 17-word IB windows, mapping handles). */
 extern volatile uint32_t native_adreno_ib_log[4][4 + 28], native_adreno_ib_log_count;
 extern volatile uint32_t native_adreno_ib_used[4];
-extern volatile uint32_t native_adreno_tu_log[4][5], native_adreno_tu_count;
+extern volatile uint32_t native_adreno_tu_log[4][7], native_adreno_tu_count;
+extern volatile uint32_t native_adreno_ib_stop[16];
 extern volatile uint32_t native_adreno_cpib_log[4][8][10], native_adreno_cpib_count[4];
 extern volatile uint32_t native_adreno_stall_mem[4 + 3 * 17 + 4], native_adreno_stall[32];
 extern void native_gpu_driver_report(char *, size_t);
@@ -171,8 +172,9 @@ static void elish_gpu_report(unsigned at)
         for (unsigned back = 0; back < 2 && back < native_adreno_ib_log_count; ++back) {
             const volatile uint32_t *r = native_adreno_ib_log[(newest - back) & 3];
             char line[256];
-            int n = snprintf(line, sizeof(line), "ELISH IB %u: fence=%u base=%08x%08x size=%u ib-valid=%u ib-req=%u head=",
-                             back, r[0], r[2], r[1], r[3], native_adreno_ib_used[0], native_adreno_ib_used[1]);
+            int n = snprintf(line, sizeof(line), "ELISH IB %u: fence=%u base=%08x%08x size=%u ib-valid=%u ib-req=%u stop=%u/%08x/%u head=",
+                             back, r[0], r[2], r[1], r[3], native_adreno_ib_used[0], native_adreno_ib_used[1],
+                             native_adreno_ib_stop[0], native_adreno_ib_stop[1], native_adreno_ib_stop[2]);
             for (unsigned k = 4; k < 12 && n > 0 && (size_t)n < sizeof(line) - 9; ++k)
                 n += snprintf(line + n, sizeof(line) - (size_t)n, "%08x", r[k]);
             if (n > 0 && (size_t)n < sizeof(line) - 1) {
@@ -180,6 +182,17 @@ static void elish_gpu_report(unsigned at)
                 line[n] = 0;
                 (void)qcom_usb_debug_write(line, (size_t)n);
                 (void)qcom_usb_debug_wait_drained(300);
+            }
+            if (back == 0) {
+                const uint64_t dump_base = (uint64_t)r[2] << 32 | r[1];
+                for (unsigned off = 0; off < 192; off += 64) {
+                    char draw[1024], dparse[64];
+                    native_gpu_ib_at_report(dump_base, off, draw, sizeof(draw), dparse, sizeof(dparse));
+                    (void)qcom_usb_debug_write("ELISH IBX: ", 11);
+                    (void)qcom_usb_debug_write(draw, strlen(draw));
+                    (void)qcom_usb_debug_write("\n", 1);
+                    (void)qcom_usb_debug_wait_drained(300);
+                }
             }
             if (back == 0 && native_adreno_ib_used[0] > 4) {
                 char vraw[1024], vpm4[512];
@@ -197,10 +210,12 @@ static void elish_gpu_report(unsigned at)
         }
     }
     for (unsigned i = 0; i < native_adreno_tu_count && i < 4; ++i) {
-        char line[160];
-        int n = snprintf(line, sizeof(line), "ELISH TU %u: offset=%u size=%u valid=%u firstpkt=%u\n", i,
+        char line[320];
+        int n = snprintf(line, sizeof(line), "ELISH TU %u: offset=%u size=%u valid=%u firstpkt=%u stop=%u/%08x trace=%u:%08x,%u:%08x,%u:%08x,%u:%08x\n", i,
                          native_adreno_tu_log[i][0], native_adreno_tu_log[i][1], native_adreno_tu_log[i][2],
-                         native_adreno_tu_log[i][4]);
+                         native_adreno_tu_log[i][4], native_adreno_tu_log[i][5], native_adreno_tu_log[i][6] & 0xfffffff,
+                         native_adreno_ib_stop[3], native_adreno_ib_stop[4], native_adreno_ib_stop[5], native_adreno_ib_stop[6],
+                         native_adreno_ib_stop[7], native_adreno_ib_stop[8], native_adreno_ib_stop[9], native_adreno_ib_stop[10]);
         if (n > 0 && (size_t)n < sizeof(line)) {
             (void)qcom_usb_debug_write(line, (size_t)n);
             (void)qcom_usb_debug_wait_drained(300);
