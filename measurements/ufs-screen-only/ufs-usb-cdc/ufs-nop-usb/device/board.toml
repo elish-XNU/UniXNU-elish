@@ -281,6 +281,7 @@ text_fixups = [
   "dyld_shared_cache_arm64.03,28d6ae4,490932b028013b39fd7bc1a8,490932b03f013b39fd7bc1a8",
   "dyld_shared_cache_arm64.03,28d7b7c,4809329000813b39fd7bc1a8,480932901f813b39fd7bc1a8",
   "dyld_shared_cache_arm64.03,28d7ce0,2900805209c12339c0035fd6,290080521fc12339c0035fd6",
+  # 105 时代存在；09cae2e 快照时丢失；来源=105 的 ADT parsed=13（applied=10 的那一条）
   "dyld_shared_cache_arm64.03,28aa53c,60060034,33000014",
 ]   # 主仓库的脚本（--skip-setup 用）
 panic_screen = false                 # 密钥事件服务占用原 panic 屏空隙；panic 仍经 USB CDC 控制台输出
