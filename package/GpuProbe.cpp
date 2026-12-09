@@ -915,6 +915,12 @@ bool cpStart() {
     gRing = new NativeAdrenoRing;
     gCpInit = new NativeAdrenoCpInit;
     if (!gRing || !gCpInit || gRing->setGeneration(6)) {report("no ring"); return false;}
+    /* CP_SMMU_TABLE_UPDATE from cb0's TTBR0 made the board stop presenting (build-cb-tbl, no frame by 30 s), so it is off. */
+    if (0) {
+        const uint32_t cb = smmuBank0();
+        const uint64_t lo = smmuRead(cb + 0x20), hi = smmuRead(cb + 0x24);
+        gRing->setSmmuTable(((uint64_t)(hi & 0xffffu) << 32) | lo, (uint32_t)((hi >> 16) & 0xffu));
+    }
     n[3] = uint32_t(gRing->attach(&gRio, &gCache, const_cast<uint8_t *>(gNbCpu[1]), gNb[1].bytes, gNb[1].iova,
                                   const_cast<uint8_t *>(gNbCpu[2]), gNb[2].bytes, gNb[2].iova));
     if (n[3]) {report("ring attach"); return false;}

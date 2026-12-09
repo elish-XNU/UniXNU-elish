@@ -270,3 +270,9 @@ Reading rules:
 - Measured: the client's submissions clean **52 BOs / 205 MiB / ~8054 us (8 ms)** each; the first small submission 7 BOs / 0 MiB / 10 us. The cost is large but finite.
 - Result: no change — `HANG st00800005 0/0/0 rbf/bf | ib1 25e3c000+0`, `accepted=3 retired=1`, `gpu-done=0`, screenshots unchanged (35857 B, 1600x2560). CPU-visible/GPU-visible staleness is therefore not the cause.
 - Coherence is ruled out. Remaining: the CP's engine launch itself (or a hardware/firmware interaction we cannot see from the command stream).
+
+## 2026-12-10 CP_SMMU_TABLE_UPDATE at the prologue head: worse (boot-cb-tbl)
+
+- Inserted a single `CP_SMMU_TABLE_UPDATE` (0x53; TTBR0 lo, TTBR0 hi|ASID<<16, CONTEXTIDR 0, CONTEXTBANK 0) at the head of the generation-6 prologue, with cb0's own TTBR0/ASID (base 0x16d053000, ASID 2). CP_SET_PSEUDO_REG was not added (SMMU_INFO needs the preemption record/SMMU-info BO).
+- Result: no frame was accepted at 30 s (`accepted=0`, `gpu=0/0`), and the capture was interrupted after ~30 s (REBOOT timed out, only a partial screenshot stream). So feeding the CB's TTBR0 to the CP's own table switch makes the board worse, not better.
+- Disabled the call (kept the ring capability); baseline behaviour to be restored by the next build.
