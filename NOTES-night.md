@@ -283,3 +283,8 @@ Reading rules:
 - The infrastructure is for preemption **between two rings** (a record of 4192 KiB + a 4 KiB SMMU info page per ring, `NativeAdrenoPreempt.h:17-18`); a single-ring board has nothing to switch between, and Linux's a650 without preemption runs the same a6xx_submit sequence we already emit.
 - gts's own evidence (`docs/evidence/periph15-bootlog.txt:12`) shows `SWAP calls=1438 accepted=1 ... COPY calls=2 ... retired=1438` — the CPU/legacy display copy, no `gpu-done`, no Metal frame. So "gts renders and we do not" is not supported by its evidence.
 - Decision: do not allocate/emit the preemption chain yet; step 1 would only add ~8 MiB of dead BOs. Verify the assumption (a gts boot that shows GPU frames) or compare kernel configuration/bring-up values instead.
+
+## 2026-12-10 driver diff with gts: feature-level only
+
+- `diff -u` of every shared Adreno650 driver file: largest deltas are the fft fork's own features (submit/coherence/pool: NativeAdrenoSubmit 781 lines, Publish 695, Vm 454, Ring 431, Memory 391, UserClient 303). The bring-up files that would gate engine launch are effectively identical: NativeAdrenoCpInit (same CP_ME_INIT 0x2f/3 contexts/0x20000000, only a `fenced` parameter and comments differ), GmuContext 28 lines, Service 43 (renames `sheng-gpu-*` -> `pipa-gpu-*`, pool default), Irq 28.
+- No functional bring-up/config difference found that would stop the engines. The open question is whether gts's board actually renders; its only boot evidence shows CPU display copies.
