@@ -300,3 +300,10 @@ Reading rules:
 - **sheng**: no docs/evidence and no `package/GpuProbe.cpp` (only AdrenoCompiler/PMU/PM4 probes); no frame evidence.
 - pipa's `drivers/Adreno650` is an **empty submodule** in the ref, so its driver cannot be compared here. Its `package/GpuProbe.cpp` is the same lineage as ours: `hwInit`, APRIV (`0x844 = bits 6,5,3,2,1`), `pipa-gpu-perf` default 7, mode 12, withhold default are identical (diff is the probe's own SMMU write tests and the accelerator compile-out).
 - Concrete gap: we never **read back** `CP_APRIV_CNTL (0x844)` after writing it; pipa's documented fix for "draw hangs" is that register. Next cheap check: add it to the CP row.
+
+## 2026-12-10 pipa driver fetched + SQE differs (build-cb-sqe2, not yet booted)
+
+- pipa's `drivers/Adreno650` fetched at its pinned commit `01db67e` (github xVanTuring/Adreno650, branch pipa). Against ours: Ring 35 diff lines (only our CP_SMMU_TABLE_UPDATE experiment + IB dump), Vm 15 (our clean-all experiment), Submit 150 (our diagnostics plus one real difference: ours submits `used = valid ? valid : requested`, pipa submits `buffer.bytes/4`). CpInit/Ring.h/Submit.h identical. So pipa's working board is **not** running a driver with engine-launch code we lack.
+- **Firmware differs**: pipa's board.toml credits "linux-firmware's SQE". linux-firmware `qcom/a650_sqe.fw` is **31964 bytes, sha256 c863ceac3a823af215205d7803776bfdc68098c2c2a5d2fd05b4aa77cd336b4b**; our image embedded the K40/alioth vendor SQE (**31632 bytes**). Different images.
+- `package/GpuFirmwareA650.c` sqe array replaced with linux-firmware's (gmu/zap unchanged); APRIV readback added to the CP row (`GpuProbe.cpp:784` writes `native_gpu_cp[13]=gpuRead(0x844)`, row prints `apriv %x`). Image `build-cb-sqe2` built.
+- Boot blocked: the tablet is sitting in the earlier bad image's XNU (USB serial `QcomXnuUsbDebug` present, fastboot `1da8d60` absent), so the run script refuses. Need the tablet back in fastboot to measure `apriv` and the new SQE.

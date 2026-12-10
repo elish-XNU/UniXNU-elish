@@ -781,6 +781,7 @@ void hwInit() {
     unsigned apriv = 1;
     PE_parse_boot_argn("pipa-gpu-apriv", &apriv, sizeof apriv);
     if (apriv) gw(0x844, (1u << 6) | (1u << 5) | (1u << 3) | (1u << 2) | (1u << 1));
+    native_gpu_cp[13] = gpuRead(0x844);                                 // read back: 0x6e when the write took
     gw(0x038, NativeAdrenoIrq::maskA6xx());                             // RBBM_INT_0_MASK: A6XX_INT_MASK
 }
 
@@ -875,8 +876,8 @@ bool cpStart() {
     char *row = native_gpu_rows[kRowCp], *state = native_gpu_rows[kRowCpState];
     const size_t cap = sizeof native_gpu_rows[0];
     auto report = [&](const char *what) {
-        snprintf(row, cap, "CP %s step %u sqe %u/%u ring %x init %x fence %x/%u write %x marker %08x | hwcg %x>%x sptp %x>%x", what, n[0],
-                 n[1], n[2], n[3], n[4], n[5], n[6], n[7], n[8], n[9], n[12], n[10], n[11]);
+        snprintf(row, cap, "CP %s step %u sqe %u/%u apriv %x ring %x init %x fence %x/%u write %x marker %08x | hwcg %x>%x", what, n[0],
+                 n[1], n[2], n[13], n[3], n[4], n[5], n[6], n[7], n[8], n[9], n[12]);
         // RBBM_STATUS, CP_RB_RPTR, CP_RB_WPTR, CP_HW_FAULT, CP_INTERRUPT_STATUS, RBBM_INT_0_STATUS, SMMU CB0 FSR and FAR
         const uint32_t bank0 = smmuBank0();
         snprintf(state, cap, "CPSTATE rbbm %08x rptr %x wptr %x hwfault %x cpint %x int0 %08x cb0 fsr %08x far %08x%08x",
