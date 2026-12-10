@@ -288,3 +288,7 @@ Reading rules:
 
 - `diff -u` of every shared Adreno650 driver file: largest deltas are the fft fork's own features (submit/coherence/pool: NativeAdrenoSubmit 781 lines, Publish 695, Vm 454, Ring 431, Memory 391, UserClient 303). The bring-up files that would gate engine launch are effectively identical: NativeAdrenoCpInit (same CP_ME_INIT 0x2f/3 contexts/0x20000000, only a `fenced` parameter and comments differ), GmuContext 28 lines, Service 43 (renames `sheng-gpu-*` -> `pipa-gpu-*`, pool default), Irq 28.
 - No functional bring-up/config difference found that would stop the engines. The open question is whether gts's board actually renders; its only boot evidence shows CPU display copies.
+
+## 2026-12-10 收尾（结论汇总）
+
+见 `HANDOFF-2026-12-07.md` 新增的「2026-12-10 收尾」一节：四个已修 bug、已排除清单（每项都做过单变量上机）、剩余假设，以及最重要的前提修正——**gts 没有 GPU 出帧证据**（其 probe 不启用 preemption，已有 bootlog 只有 CPU 显示拷贝）。今晚不再开新实验。
