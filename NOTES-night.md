@@ -292,3 +292,11 @@ Reading rules:
 ## 2026-12-10 收尾（结论汇总）
 
 见 `HANDOFF-2026-12-07.md` 新增的「2026-12-10 收尾」一节：四个已修 bug、已排除清单（每项都做过单变量上机）、剩余假设，以及最重要的前提修正——**gts 没有 GPU 出帧证据**（其 probe 不启用 preemption，已有 bootlog 只有 CPU 显示拷贝）。今晚不再开新实验。
+
+## 2026-12-10 offline: umi / pipa / sheng GPU evidence
+
+- **pipa (Xiaomi Pad 6) has GPU frame evidence**: `board.toml:243-263` — mode 12 + staged accelerator, "before APRIV the GMEM passes hung on CP_DRAW_INDX_OFFSET (UCHE_OOB_ACCESS); with it 40 scripted page turns over the home screen run at 40 to 54 frames a second", "the App Library page's full-screen pass went from 95 ms of GPU time to 2 ms, and the UI from 41 to 47 frames a second", "the plugin's scanout copy of a frame took 5 ms against 12 ms at 305 MHz". Args: `pipa-gpu=12`, `pipa-gpu-perf=7` (now the probe's default), `pipa-metal-withhold=apple-families` (probe default), `sheng-gpu-addon=1`, `sheng-fb-gpu=1`.
+- **umi (Mi 10)**: `docs/validation.json` says `"gpu_acceleration": false`; no frame evidence.
+- **sheng**: no docs/evidence and no `package/GpuProbe.cpp` (only AdrenoCompiler/PMU/PM4 probes); no frame evidence.
+- pipa's `drivers/Adreno650` is an **empty submodule** in the ref, so its driver cannot be compared here. Its `package/GpuProbe.cpp` is the same lineage as ours: `hwInit`, APRIV (`0x844 = bits 6,5,3,2,1`), `pipa-gpu-perf` default 7, mode 12, withhold default are identical (diff is the probe's own SMMU write tests and the accelerator compile-out).
+- Concrete gap: we never **read back** `CP_APRIV_CNTL (0x844)` after writing it; pipa's documented fix for "draw hangs" is that register. Next cheap check: add it to the CP row.
